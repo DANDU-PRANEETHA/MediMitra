@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b14">
+  <title>MediMitra Voice</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-state="idle">
+  <div class="bg" aria-hidden="true"></div>
+
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><circle cx="16" cy="16" r="14" fill="url(#mk)"/><path d="M9 17h4l2-5 3 9 2-4h3" fill="none" stroke="#06101f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>MediMitra</b><span>Voice health companion</span></div>
+    </div>
+    <div class="top-actions">
+      <label class="lang" title="Language">
+        <span class="sr">Language</span>
+        <select id="lang">
+          <option value="auto">Auto · ఆటో</option>
+          <option value="te-IN">తెలుగు</option>
+          <option value="mix">Tenglish</option>
+          <option value="en-IN">English</option>
+          <option value="hi-IN">हिन्दी</option>
+        </select>
+      </label>
+      <button class="icon-btn" id="btn-history" aria-label="Conversation history" title="Conversation">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="orb-wrap">
+      <button class="orb" id="orb" aria-label="Tap to talk">
+        <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>
+        <span class="core">
+          <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+          <span class="sheen"></span>
+        </span>
+      </button>
+      <p class="status" id="status" role="status" aria-live="polite">Tap the circle and ask your health question</p>
+      <p class="hint" id="hint">తెలుగు, English లేదా Tenglish లో మాట్లాడండి</p>
+    </section>
+
+    <section class="captions" aria-live="polite">
+      <p class="you" id="cap-you"></p>
+      <p class="mitra" id="cap-mitra"></p>
+    </section>
+
+    <section class="cards" id="cards"></section>
+  </main>
+
+  <footer class="dock">
+    <div class="loc" id="loc">
+      <button class="chip" id="btn-loc" aria-label="Use my location">
+        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+        <span id="loc-label">Use my location</span>
+      </button>
+      <select class="chip" id="radius" aria-label="Search radius">
+        <option value="10">10 km</option>
+        <option value="25" selected>25 km</option>
+        <option value="50">50 km</option>
+        <option value="100">100 km</option>
+      </select>
+    </div>
+    <div class="controls">
+      <button class="ctl" id="btn-type" aria-label="Type instead">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18v12H3zM6 9h2M10 9h2M14 9h2M18 9h0M7 13h10"/></svg>
+        <span>Type</span>
+      </button>
+      <button class="ctl primary" id="btn-talk" aria-label="Start talking">
+        <svg viewBox="0 0 24 24" class="i-mic"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <svg viewBox="0 0 24 24" class="i-stop"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+        <span id="talk-label">Talk</span>
+      </button>
+      <button class="ctl" id="btn-summary" aria-label="Summary for the doctor">
+        <svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>
+        <span>Summary</span>
+      </button>
+    </div>
+    <form class="typebar" id="typebar" hidden>
+      <input id="typed" maxlength="2000" autocomplete="off" placeholder="Type your health question…" aria-label="Type your question">
+      <button type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></svg></button>
+    </form>
+    <p class="fine">Not a doctor · Emergency? Call <a href="tel:108">108</a></p>
+  </footer>
+
+  <aside class="drawer" id="drawer" aria-label="Conversation" hidden>
+    <div class="drawer-head">
+      <b>Conversation</b>
+      <div>
+        <button class="text-btn" id="btn-new">New chat</button>
+        <button class="icon-btn" id="btn-close-drawer" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </div>
+    <ol class="thread" id="thread"></ol>
+    <p class="src">Your voice is turned into text by Sarvam AI and answered by Google Gemini. Audio is never stored; only this text is, until you delete it.</p>
+    <button class="text-btn danger" id="btn-delete">Delete this conversation</button>
+  </aside>
+
+  <dialog class="sheet" id="summary-dlg" aria-label="Summary for your doctor">
+    <div class="sheet-head"><b>Summary for your doctor</b><button class="icon-btn" id="btn-close-summary" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="summary-body" class="summary-body"></div>
+    <div class="sheet-actions"><button class="text-btn" id="btn-copy">Copy</button><button class="text-btn" id="btn-print">Print</button></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="alert" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
