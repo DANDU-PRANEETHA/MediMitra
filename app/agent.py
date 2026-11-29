@@ -156,16 +156,19 @@ class HealthAgent:
                 log.warning("gemini %s failed: %s", model, str(e)[:300])
                 msg = str(e).lower()
                 if isinstance(e, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
+                    self._cooldown[model] = time.monotonic() + 60
                     continue  # client-side timeout (message is often empty): the backup model may still answer
-                if "429" in msg or "resource_exhausted" in msg:
+                if any(t in msg for t in ("429", "resource_exhausted", "503", "504", "unavailable", "overloaded",
+                                          "deadline", "timed out")):
                     self._cooldown[model] = time.monotonic() + 60  # skip this model for a minute
                 # Overload, timeouts, missing model, or one model's quota used up: the backup model may still work.
-                if any(t in msg for t in ("503", "unavailable", "overloaded", "deadline", "timed out", "404",
+                if any(t in msg for t in ("503", "504", "unavailable", "overloaded", "deadline", "timed out", "404",
                                           "429", "resource_exhausted", "quota")):
                     continue
                 break
         msg = str(last).lower()
-        if isinstance(last, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
+        if (isinstance(last, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError))
+                or any(t in msg for t in ("504", "deadline", "timed out"))):
             raise AgentError("The AI is taking too long to answer right now. Please try again.", 504)
         if "429" in msg or "quota" in msg:
             raise AgentError("The AI is getting too many requests. Please try again in a minute.", 429)
@@ -198,7 +201,7 @@ class HealthAgent:
             tools=[types.Tool(function_declarations=[FIND_DOCTORS])],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=0.4,
-            thinking_config=types.ThinkingConfig(thinking_level="low"),
+            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
         )
         contents = self._contents(history, context_note)
         tool_results: list[dict[str, Any]] = []

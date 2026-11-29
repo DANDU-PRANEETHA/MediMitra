@@ -36,7 +36,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.lock   # exact
 cp .env.example .env   # add keys
 .venv/bin/uvicorn app.main:app --port 8010
 ```
-Open http://127.0.0.1:8010. Or `docker compose up --build` → http://localhost:8080.
+Open http://127.0.0.1:8010. Or `docker compose up --build` → http://localhost:8080 (set `HOST_PORT` in `.env` if port `8080` is in use).
 
 The app starts with **no keys**: emergencies still work; other answers show a polite "not available".
 
