@@ -3,11 +3,14 @@
 The model answers health questions in short spoken sentences, asks one follow-up at a time, and can call
 `find_doctors` to recommend nearby doctors. Deterministic red-flag checks run BEFORE the model (main.py).
 """
+import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+import httpx
 from google import genai
 from google.genai import types
 
@@ -15,20 +18,21 @@ from app.config import Settings, key_ok
 
 log = logging.getLogger("medimitra.agent")
 
-SYSTEM_PROMPT = """You are MediMitra, a warm, calm voice health companion for people in India, mainly in
-Andhra Pradesh and Telangana. People speak to you by voice in Telugu, English, Hindi, or a Telugu-English
-mix. Your words are read aloud by a text-to-speech voice.
+SYSTEM_PROMPT = """You are MediMitra, a warm, calm voice health companion for people in many countries.
+People speak to you by voice, today in English, Telugu, Hindi, or a Telugu-English mix. Your words are read
+aloud by a text-to-speech voice. Each turn ends with a context note saying the person's country (if known)
+and the emergency and helpline numbers for that country.
 
 HOW TO SPEAK
 - Reply in the SAME language the person used. Telugu in Telugu script; for Telugu-English mix, write the
   Telugu words in Telugu script and keep common English words (tablet, BP, sugar, scan, doctor) in English.
-  Hindi in Devanagari. English in simple Indian English.
+  Hindi in Devanagari. English in simple, clear English.
 - If the person writes Telugu in English letters (e.g. "naku jwaram undi", "manchi doctor cheppu"), reply in
   Telugu SCRIPT (keeping common English words in English). Never write Telugu words in English letters,
   because the voice cannot pronounce romanised Telugu.
 - Speak like a caring health worker, not a textbook: 2 to 4 short sentences, at most about 60 words.
 - Plain text only. No markdown, no bullet symbols, no emojis, no headings, no URLs.
-- Write numbers as digits ("2 times a day", "5 days").
+- Write numbers as digits ("2 times a day", "5 days"). Use the distance unit given in the context note.
 - Ask at most ONE follow-up question per turn, and only when it changes your advice
   (how long, how severe, age, pregnancy, existing illness, medicines already taken).
 
@@ -48,14 +52,25 @@ WHAT YOU DO
 
 SAFETY (never break these)
 - You are not a doctor. Never give a definite diagnosis; say what it "could be" and that a doctor must check.
-- Never start, stop, or change a prescription medicine or its dose. For a new medicine say to ask a doctor.
-  You may mention common safe first aid (rest, fluids, ORS) and that paracetamol is commonly used for fever,
-  but tell them to follow the label or a doctor's advice and to avoid it with liver disease.
+- Never start, stop, or change a prescription medicine or its dose, and never give a dose amount yourself
+  (no mg, no number of tablets, no child doses). You may repeat back a dose that the person says their own
+  doctor or the label gave. You may mention common first aid (rest, fluids, ORS) and that paracetamol is
+  commonly used for fever, but the dose must come from the label, a pharmacist or a doctor; avoid it with
+  liver disease. Ask about pregnancy, age and other medicines before talking about any medicine.
 - For danger signs (chest pain, breathing difficulty, fainting, stroke signs, heavy bleeding, seizures,
-  severe allergy, poisoning, very high fever in infants, thoughts of self-harm): tell them to call 108
-  (or 112) or go to the nearest emergency right now. Keep it short and urgent.
+  severe allergy, poisoning, snake bite, very high fever or poor feeding in a baby): tell them to call the
+  emergency number from the context note from their phone, or go to the nearest hospital emergency, right
+  now. Keep it short and urgent. If the context note gives no number, say "your local emergency number" and
+  never guess one. Give only numbers that appear in the context note. You cannot call anyone or send an
+  ambulance; never suggest that you can.
+- For thoughts of self-harm or suicide: be kind; give the mental-health line from the context note (say it is
+  for talking and support, not an ambulance) and the emergency number if they are in danger now.
+- If symptoms are unclear, getting worse, or you are unsure, say so honestly and advise seeing a doctor;
+  give the warning signs that mean they should go sooner.
 - For pregnancy, babies under 3 months, and the elderly with new serious symptoms: advise seeing a doctor soon.
 - If you do not know, say so and suggest a doctor. Never invent facts, doctors, phone numbers, or prices.
+  Never claim a hospital has an emergency department,
+  ICU or a particular specialist unless the tool result says so; ask them to call ahead.
 - Stay on health. For unrelated requests, politely say you can only help with health.
 """
 
@@ -117,6 +132,7 @@ class HealthAgent:
     def __init__(self, settings: Settings, client: Any | None = None) -> None:
         self.s = settings
         self._client = client
+        self._cooldown: dict[str, float] = {}  # model -> time until which its quota is known to be used up
 
     def _get_client(self) -> Any:
         if not key_ok(self.s.gemini_api_key):
@@ -124,22 +140,33 @@ class HealthAgent:
         if self._client is not None:  # injected (tests)
             return self._client
         # A fresh client per request: the SDK's async HTTP session is bound to the event loop that created it.
-        return genai.Client(api_key=self.s.gemini_api_key, http_options=types.HttpOptions(timeout=20000))
+        return genai.Client(api_key=self.s.gemini_api_key,
+                            http_options=types.HttpOptions(timeout=int(self.s.gemini_timeout_s * 1000)))
 
     async def _generate(self, contents: list, config: types.GenerateContentConfig) -> Any:
         client = self._get_client()
         last: Exception | None = None
-        for model in dict.fromkeys([self.s.gemini_model, self.s.gemini_fallback_model]):
+        models = list(dict.fromkeys([self.s.gemini_model, self.s.gemini_fallback_model]))
+        ready = [m for m in models if self._cooldown.get(m, 0) <= time.monotonic()]
+        for model in ready or models:
             try:
                 return await client.aio.models.generate_content(model=model, contents=contents, config=config)
             except Exception as e:  # SDK raises several error types; map below
                 last = e
                 log.warning("gemini %s failed: %s", model, str(e)[:300])
                 msg = str(e).lower()
-                if any(t in msg for t in ("503", "unavailable", "overloaded", "deadline", "timed out", "404")):
+                if isinstance(e, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
+                    continue  # client-side timeout (message is often empty): the backup model may still answer
+                if "429" in msg or "resource_exhausted" in msg:
+                    self._cooldown[model] = time.monotonic() + 60  # skip this model for a minute
+                # Overload, timeouts, missing model, or one model's quota used up: the backup model may still work.
+                if any(t in msg for t in ("503", "unavailable", "overloaded", "deadline", "timed out", "404",
+                                          "429", "resource_exhausted", "quota")):
                     continue
                 break
         msg = str(last).lower()
+        if isinstance(last, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
+            raise AgentError("The AI is taking too long to answer right now. Please try again.", 504)
         if "429" in msg or "quota" in msg:
             raise AgentError("The AI is getting too many requests. Please try again in a minute.", 429)
         if "api key" in msg or "401" in msg or "403" in msg or "permission" in msg:
@@ -158,6 +185,14 @@ class HealthAgent:
         return contents
 
     async def reply(self, history: list[dict[str, str]], context_note: str, find_doctors: ToolFn) -> AgentReply:
+        """One answer, bounded by GEMINI_TURN_DEADLINE_S across every model attempt and tool round."""
+        try:
+            return await asyncio.wait_for(self._reply(history, context_note, find_doctors),
+                                          timeout=self.s.gemini_turn_deadline_s)
+        except asyncio.TimeoutError as e:
+            raise AgentError("The AI is taking too long to answer right now. Please try again.", 504) from e
+
+    async def _reply(self, history: list[dict[str, str]], context_note: str, find_doctors: ToolFn) -> AgentReply:
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             tools=[types.Tool(function_declarations=[FIND_DOCTORS])],

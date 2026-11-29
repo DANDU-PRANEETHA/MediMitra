@@ -15,6 +15,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from app.config import Settings, key_ok
+from app.regions import detect_postal, get_region
 
 SPECIALTIES = {
     "general physician": "general physician",
@@ -80,6 +81,34 @@ class DoctorSearch:
         return d
 
 
+@dataclass
+class GeoResult:
+    lat: float
+    lng: float
+    label: str
+    country: str      # ISO 3166-1 alpha-2 (upper case), "" if the provider did not say
+    kind: str         # "postal" | "place" | "gps"
+
+
+def valid_coords(lat: float, lng: float) -> bool:
+    return -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0
+
+
+def short_address(a: dict, name: str = "") -> str:
+    """Short address from OSM address parts: road, locality, town/city, district/county, state, postcode."""
+    parts = [a.get("road"), a.get("neighbourhood") or a.get("suburb"),
+             a.get("city") or a.get("town") or a.get("village"), a.get("state_district") or a.get("county"),
+             a.get("state")]
+    out: list[str] = []
+    for x in parts:
+        if x and x != name and x not in out:
+            out.append(x)
+    text = ", ".join(out)
+    if a.get("postcode"):
+        text = f"{text} {a['postcode']}".strip()
+    return text
+
+
 def haversine_km(a_lat: float, a_lng: float, b_lat: float, b_lng: float) -> float:
     r = 6371.0
     p1, p2 = math.radians(a_lat), math.radians(b_lat)
@@ -132,29 +161,78 @@ class DoctorFinder:
         r.raise_for_status()
         return r.json()
 
-    async def geocode(self, place: str) -> tuple[float, float, str] | None:
-        """Turn a spoken place name ("Guntur", "Kukatpally Hyderabad") into coordinates."""
-        place = (place or "").strip()
+    async def geocode(self, place: str, country_hint: str = "") -> GeoResult | None:
+        """Town, city, area or postcode anywhere in the world -> coordinates and country.
+
+        Postcodes of configured countries (India PIN, UK postcode, US ZIP) are looked up as postcodes of that
+        country. `country_hint` (ISO code) is tried first for free text, then a worldwide search.
+        """
+        place = " ".join((place or "").split())[:120]
         if not place:
+            return None
+        postal = detect_postal(place)
+        hint = (postal[0] if postal else country_hint or "").upper()
+        hint = "" if hint == "INTL" else hint
+        if key_ok(self.s.google_maps_api_key):
+            params = {"key": self.s.google_maps_api_key}
+            if postal:
+                params["components"] = f"country:{postal[0]}|postal_code:{postal[1]}"
+            else:
+                params["address"] = place
+                if hint:
+                    params["region"] = get_region(hint).maps_region or hint.lower()
+            r = await self._req("GET", "https://maps.googleapis.com/maps/api/geocode/json", params=params)
+            for res in r.json().get("results") or []:
+                loc = res["geometry"]["location"]
+                cc = next((c.get("short_name", "") for c in res.get("address_components", [])
+                           if "country" in c.get("types", [])), "")
+                return GeoResult(loc["lat"], loc["lng"], res.get("formatted_address", place), cc.upper(),
+                                 "postal" if postal else "place")
+        if postal:
+            attempts = [{"postalcode": postal[1], "countrycodes": postal[0].lower()}]
+        else:
+            attempts = ([{"q": place, "countrycodes": hint.lower()}] if hint else []) + [{"q": place}]
+        for q in attempts:
+            for res in await self._nominatim({**q, "limit": 1, "addressdetails": 1}):
+                a = res.get("address") or {}
+                label = short_address(a) or res.get("display_name", place)
+                if postal:
+                    pl = get_region(postal[0]).postal_label
+                    label = f"{pl[:1].upper()}{pl[1:]} {postal[1]}, {label}"
+                return GeoResult(float(res["lat"]), float(res["lon"]), label, str(a.get("country_code", "")).upper(),
+                                 "postal" if postal else "place")
+        return None
+
+    async def reverse(self, lat: float, lng: float) -> GeoResult | None:
+        """GPS coordinates -> country and a short area name (for emergency numbers and display)."""
+        if not valid_coords(lat, lng):
             return None
         if key_ok(self.s.google_maps_api_key):
             r = await self._req("GET", "https://maps.googleapis.com/maps/api/geocode/json",
-                                params={"address": place, "region": "in", "key": self.s.google_maps_api_key})
-            res = r.json().get("results") or []
-            if res:
-                loc = res[0]["geometry"]["location"]
-                return loc["lat"], loc["lng"], res[0].get("formatted_address", place)
-        res = await self._nominatim({"q": place, "limit": 1, "countrycodes": "in"})
-        if res:
-            return float(res[0]["lat"]), float(res[0]["lon"]), res[0].get("display_name", place)
-        return None
+                                params={"latlng": f"{lat},{lng}", "key": self.s.google_maps_api_key,
+                                        "result_type": "locality|administrative_area_level_2|country"})
+            for res in r.json().get("results") or []:
+                cc = next((c.get("short_name", "") for c in res.get("address_components", [])
+                           if "country" in c.get("types", [])), "")
+                return GeoResult(lat, lng, res.get("formatted_address", ""), cc.upper(), "gps")
+        r = await self._req("GET", "https://nominatim.openstreetmap.org/reverse",
+                            params={"format": "jsonv2", "lat": lat, "lon": lng, "zoom": 10, "addressdetails": 1},
+                            headers={"User-Agent": self.s.nominatim_user_agent})
+        if r.status_code != 200:
+            return None
+        body = r.json()
+        if "error" in body:
+            return None
+        a = body.get("address") or {}
+        return GeoResult(lat, lng, short_address(a) or body.get("display_name", ""),
+                         str(a.get("country_code", "")).upper(), "gps")
 
     @staticmethod
     def maps_link(query: str, lat: float, lng: float) -> str:
         return f"https://www.google.com/maps/search/?api=1&query={quote_plus(f'{query} near {lat:.5f},{lng:.5f}')}"
 
     async def search(self, specialty: str, lat: float, lng: float, radius_km: int = 25,
-                     limit: int = 5) -> DoctorSearch:
+                     limit: int = 5, country: str = "") -> DoctorSearch:
         radius_km = max(2, min(int(radius_km or 25), 100))
         query = normalize_specialty(specialty)
         result = DoctorSearch(specialty=specialty or "general physician", query=query, radius_km=radius_km,
@@ -162,7 +240,7 @@ class DoctorFinder:
                               maps_search_url=self.maps_link(query, lat, lng))
         try:
             if key_ok(self.s.google_maps_api_key):
-                result.places = await self._google(query, lat, lng, radius_km)
+                result.places = await self._google(query, lat, lng, radius_km, country)
                 result.source = "Google Maps"
             else:
                 result.places = await self._osm(query, lat, lng, radius_km)
@@ -175,7 +253,7 @@ class DoctorFinder:
             result.note = "No listings found in this radius; try a bigger radius or open Google Maps."
         return result
 
-    async def _google(self, query: str, lat: float, lng: float, radius_km: int) -> list[Place]:
+    async def _google(self, query: str, lat: float, lng: float, radius_km: int, country: str = "") -> list[Place]:
         # A circle bias is capped at 50 km by the API, so larger radii use a rectangle restriction.
         if radius_km <= 50:
             area = {"locationBias": {"circle": {"center": {"latitude": lat, "longitude": lng},
@@ -192,7 +270,7 @@ class DoctorFinder:
         r = await self._req("POST", "https://places.googleapis.com/v1/places:searchText",
                             headers={"X-Goog-Api-Key": self.s.google_maps_api_key, "X-Goog-FieldMask": fields},
                             json={"textQuery": query, "maxResultCount": 20, "languageCode": "en",
-                                  "regionCode": "IN", **area})
+                                  **({"regionCode": country} if country and country != "INTL" else {}), **area})
         r.raise_for_status()
         out: list[Place] = []
         for p in r.json().get("places", []):
@@ -221,7 +299,7 @@ class DoctorFinder:
         out: list[Place] = []
         for term in terms:
             for p in await self._nominatim({"q": term, "limit": 40, "viewbox": box, "bounded": 1,
-                                            "extratags": 1, "addressdetails": 0}):
+                                            "extratags": 1, "addressdetails": 1}):
                 name = (p.get("name") or "").strip()
                 if len(name) < 4 or name.lower() in ("hospital", "clinic", "#hospital") or name in seen:
                     continue
@@ -231,7 +309,8 @@ class DoctorFinder:
                 if d > radius_km:
                     continue
                 tags = p.get("extratags") or {}
-                out.append(Place(name=name, address=p.get("display_name", ""), lat=plat, lng=plng,
+                addr = short_address(p.get("address") or {}, name) or p.get("display_name", "")
+                out.append(Place(name=name, address=addr, lat=plat, lng=plng,
                                  distance_km=round(d, 1), phone=tags.get("phone") or tags.get("contact:phone"),
                                  maps_url=self.maps_link(name, plat, plng)))
             if len(out) >= 5:

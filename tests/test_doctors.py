@@ -86,3 +86,66 @@ def test_network_failure_returns_maps_link_not_crash():
 
     res = asyncio.run(finder(handler).search("dentist", *GUNTUR))
     assert res.source == "unavailable" and res.places == [] and res.maps_search_url
+
+
+def test_pin_code_uses_postalcode_query_and_formats_indian_address():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(dict(req.url.params))
+        return httpx.Response(200, json=[{"lat": "16.30", "lon": "80.44", "address": {
+            "suburb": "Brodipet", "city": "Guntur", "state_district": "Guntur", "state": "Andhra Pradesh",
+            "postcode": "522002", "country_code": "in"}}])
+
+    g = asyncio.run(finder(handler).geocode("522 002"))
+    assert seen["postalcode"] == "522002" and seen["countrycodes"] == "in" and "q" not in seen
+    assert (g.lat, g.lng, g.country, g.kind) == (16.30, 80.44, "IN", "postal")
+    assert g.label == "PIN code 522002, Brodipet, Guntur, Andhra Pradesh 522002"
+
+
+def test_uk_postcode_and_us_zip_are_postcode_queries():
+    for text, cc, code in (("sw1a 1aa", "gb", "SW1A 1AA"), ("10001", "us", "10001")):
+        seen: dict = {}
+
+        def handler(req: httpx.Request, seen=seen, cc=cc) -> httpx.Response:
+            seen.update(dict(req.url.params))
+            return httpx.Response(200, json=[{"lat": "1", "lon": "2", "address": {"country_code": cc}}])
+
+        g = asyncio.run(finder(handler).geocode(text))
+        assert seen["postalcode"] == code and seen["countrycodes"] == cc and g.country == cc.upper()
+
+
+def test_international_places_are_accepted_with_country():
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"lat": "51.5", "lon": "-0.12", "display_name": "London",
+                                          "address": {"city": "London", "country_code": "gb"}}])
+
+    g = asyncio.run(finder(handler).geocode("London"))
+    assert g.country == "GB" and g.lat == 51.5
+
+
+def test_country_hint_is_tried_first_then_worldwide():
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(dict(req.url.params))
+        if "countrycodes" in req.url.params:
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json=[{"lat": "48.85", "lon": "2.35", "address": {"country_code": "fr"}}])
+
+    g = asyncio.run(finder(handler).geocode("Paris", "IN"))
+    assert calls[0]["countrycodes"] == "in" and "countrycodes" not in calls[1] and g.country == "FR"
+
+
+def test_google_pin_lookup_uses_components():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(dict(req.url.params))
+        return httpx.Response(200, json={"results": [{
+            "geometry": {"location": {"lat": 17.49, "lng": 78.40}},
+            "formatted_address": "Kukatpally, Hyderabad, Telangana 500072",
+            "address_components": [{"short_name": "IN", "types": ["country", "political"]}]}]})
+
+    g = asyncio.run(finder(handler, maps="AIza" + "x" * 35).geocode("500072"))
+    assert seen["components"] == "country:IN|postal_code:500072" and g.label.endswith("500072") and g.country == "IN"

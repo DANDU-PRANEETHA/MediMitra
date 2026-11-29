@@ -10,3 +10,15 @@ data/
 *.wav
 *.webm
 .DS_Store
+# Secrets and private-data artefacts that must never be committed, even if copied out of data/
+.backup_key
+backup_key
+*.key
+.device_secret
+*.db-wal
+*.db-shm
+*.db.enc
+*.json.enc
+exports/
+backups/
+cloudflared/*.json

@@ -65,8 +65,13 @@ def test_falls_back_to_second_model_on_overload():
     assert models.calls[0][0] != models.calls[1][0]
 
 
+def test_quota_on_main_model_falls_back():
+    client, models = fake_client([RuntimeError("429 RESOURCE_EXHAUSTED quota"), text_resp("from backup")])
+    assert asyncio.run(agent(client).reply(HIST, "", None)).text == "from backup"
+
+
 def test_quota_error_maps_to_429():
-    client, _ = fake_client([RuntimeError("429 RESOURCE_EXHAUSTED quota")])
+    client, _ = fake_client([RuntimeError("429 RESOURCE_EXHAUSTED quota"), RuntimeError("429 RESOURCE_EXHAUSTED")])
     try:
         asyncio.run(agent(client).reply(HIST, "", None))
     except AgentError as e:
@@ -89,3 +94,51 @@ def test_brief_flags_ratings_only_when_present():
     no = _brief({"places": [{"name": "A", "distance_km": 1}], "query": "q"})
     yes = _brief({"places": [{"name": "A", "distance_km": 1, "rating": 4.2}], "query": "q"})
     assert no["has_ratings"] is False and yes["has_ratings"] is True
+
+
+def test_exhausted_model_is_skipped_for_a_while():
+    client, models = fake_client([RuntimeError("429 RESOURCE_EXHAUSTED"), text_resp("a"), text_resp("b")])
+    a = agent(client)
+    asyncio.run(a.reply(HIST, "", None))
+    asyncio.run(a.reply(HIST, "", None))
+    used = [m for m, _ in models.calls]
+    assert used[0] != used[1] and used[1] == used[2]  # second turn goes straight to the backup model
+
+
+def test_client_timeout_on_primary_falls_back_to_backup_model():
+    import httpx
+    client, models = fake_client([httpx.ReadTimeout(""), text_resp("Rest and drink fluids.")])
+    out = asyncio.run(agent(client).reply([{"role": "user", "text": "headache"}], "", None))
+    assert out.text == "Rest and drink fluids."
+    assert [m for m, _ in models.calls] == ["gemini-3.5-flash", "gemini-3.1-flash-lite"]
+
+
+def test_both_models_timing_out_gives_a_clear_message():
+    import httpx
+
+    import pytest
+    client, _ = fake_client([httpx.ReadTimeout(""), httpx.ReadTimeout("")])
+    with pytest.raises(AgentError) as e:
+        asyncio.run(agent(client).reply([{"role": "user", "text": "headache"}], "", None))
+    assert e.value.status == 504 and "too long" in str(e.value)
+
+
+def test_whole_answer_has_a_deadline():
+    import pytest
+
+    class Slow:
+        async def generate_content(self, model, contents, config):
+            await asyncio.sleep(5)
+    client = SimpleNamespace(aio=SimpleNamespace(models=Slow()))
+    a = HealthAgent(Settings(_env_file=None, gemini_api_key="g-test", gemini_turn_deadline_s=0.2), client=client)
+    with pytest.raises(AgentError) as e:
+        asyncio.run(a.reply([{"role": "user", "text": "headache"}], "", None))
+    assert e.value.status == 504
+
+
+def test_quota_exhaustion_on_both_models_is_a_friendly_429():
+    import pytest
+    client, _ = fake_client([RuntimeError("429 RESOURCE_EXHAUSTED quota"), RuntimeError("429 RESOURCE_EXHAUSTED")])
+    with pytest.raises(AgentError) as e:
+        asyncio.run(agent(client).reply([{"role": "user", "text": "headache"}], "", None))
+    assert e.value.status == 429 and "try again" in str(e.value)

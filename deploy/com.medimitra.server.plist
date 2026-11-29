@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- EXAMPLE ONLY, not installed. Replace /PATH/TO/medimitra-voice, then:
+     cp deploy/com.medimitra.server.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/com.medimitra.server.plist -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.medimitra.server</string>
+  <key>ProgramArguments</key><array><string>/PATH/TO/medimitra-voice/deploy/run.sh</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/PATH/TO/medimitra-voice/data/server.log</string>
+  <key>StandardErrorPath</key><string>/PATH/TO/medimitra-voice/data/server.log</string>
+</dict></plist>

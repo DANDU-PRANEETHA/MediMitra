@@ -1,0 +1,10 @@
+# Never upload local data, secrets or environments with a CLI deploy (git-based deploys already exclude them).
+data/
+*.db
+*.db-*
+*.db.enc
+.env
+.env.*
+!.env.example
+.venv/
+tests/

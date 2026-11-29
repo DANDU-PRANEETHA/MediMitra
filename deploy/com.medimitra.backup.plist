@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- EXAMPLE ONLY, not installed. Runs the encrypted backup daily at 03:30. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.medimitra.backup</string>
+  <key>ProgramArguments</key><array><string>/PATH/TO/medimitra-voice/deploy/backup.sh</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/PATH/TO/medimitra-voice/data/backup.log</string>
+  <key>StandardErrorPath</key><string>/PATH/TO/medimitra-voice/data/backup.log</string>
+</dict></plist>

@@ -1,22 +1,33 @@
 """MediMitra Voice: FastAPI app serving the voice assistant UI and API."""
+import asyncio
 import base64
+import hashlib
+import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+import httpx
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.agent import AgentError, HealthAgent
 from app.config import Settings, get_settings
 from app.doctors import DoctorFinder
+from app.identity import (COOKIE, COOKIE_MAX_AGE, code_hash, device_hash, load_secret, new_recovery_code, new_token,
+                          normalize_code, valid_token)
+from app.languages import UI_CODES, table as language_table
+from app.limits import RateLimiter
+from app.readiness import blockers, production_ready
+from app.regions import LISTINGS_NOTE, all_regions, get_region
 from app.safety import check_patient_text
 from app.store import Store
-from app.voice import SarvamVoice, VoiceError, detect_language
+from app.voice import SarvamVoice, VoiceError, detect_language, wav_seconds
 
+log = logging.getLogger("medimitra.api")
 STATIC = Path(__file__).resolve().parent / "static"
-LANGS = {"auto", "te-IN", "en-IN", "hi-IN", "mix"}
+LANGS = set(UI_CODES)
 LANG_NOTE = {
     "te-IN": "Reply in Telugu (Telugu script).",
     "en-IN": "Reply in simple English.",
@@ -35,85 +46,289 @@ NOT_READY = {
     "te-IN": "క్షమించండి, ఇప్పుడు నేను సమాధానం ఇవ్వలేకపోతున్నాను. కొద్దిసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి.",
     "en-IN": "Sorry, I cannot answer right now. Please try again in a little while.",
 }
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+SMALL_BODY = 64 * 1024
+
+
+def anon(value: str) -> str:
+    """Short one-way tag for logs (abuse monitoring without storing IPs)."""
+    return hashlib.sha256(value.encode()).hexdigest()[:10]
 
 
 class Services:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.secret = load_secret(settings.device_secret, settings.data_dir / ".device_secret")
         self.store = Store(settings.db_file)
         self.voice = SarvamVoice(settings)
         self.agent = HealthAgent(settings)
         self.doctors = DoctorFinder(settings)
+        self.limiter = RateLimiter()
+        self.turn_slots = asyncio.Semaphore(settings.max_concurrent_turns)
+        self.busy_devices: set[str] = set()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="MediMitra Voice", version="1.0.0")
+    app = FastAPI(title="MediMitra Voice", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.services = Services(settings)
+    for b in blockers(settings):
+        log.warning("NOT production-ready: %s", b)
 
     def svc(request: Request) -> Services:
         return request.app.state.services
 
+    # ---------- request guards ----------
     @app.middleware("http")
-    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def guards(request: Request, call_next):  # type: ignore[no-untyped-def]
+        path = request.url.path
+        if path.startswith("/api/"):
+            # Size limits before reading the body.
+            limit_bytes = settings.max_audio_bytes + SMALL_BODY if path == "/api/turn" else SMALL_BODY
+            # A body must declare a valid Content-Length (browsers always do for fetch); chunked or malformed bodies
+            # would otherwise bypass this check and stream unbounded data into the multipart parser.
+            raw_len = request.headers.get("content-length")
+            if request.method not in SAFE_METHODS and (raw_len is None or "transfer-encoding" in request.headers):
+                if raw_len is None and "transfer-encoding" not in request.headers:
+                    raw_len = "0"  # bodiless POST/DELETE
+                else:
+                    return JSONResponse({"detail": "Request body needs a Content-Length."}, status_code=411)
+            try:
+                length = int(raw_len or 0)
+            except ValueError:
+                length = -1
+            if length < 0:
+                return JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)
+            if length > limit_bytes:
+                return JSONResponse({"detail": "That request is too large."}, status_code=413)
+            # CSRF: state-changing calls must come from this page (custom header + same origin).
+            if request.method not in SAFE_METHODS:
+                origin = request.headers.get("origin")
+                own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+                if request.headers.get("x-medimitra") != "1" or (origin and origin != own):
+                    return JSONResponse({"detail": "Request blocked (cross-site)."}, status_code=403)
         resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Permissions-Policy"] = "microphone=(self), geolocation=(self), camera=()"
-        if request.url.path == "/" or request.url.path.startswith("/static"):
+        if path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        if path == "/" or path.startswith("/static"):
             resp.headers["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' data:; media-src 'self' data: blob:; "
                 "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-                "connect-src 'self'; script-src 'self'; frame-ancestors 'none'")
+                "connect-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'")
+        if request.url.scheme == "https":
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         return resp
 
+    def set_identity_cookie(request: Request, response: Response, token: str) -> None:
+        response.set_cookie(COOKIE, token, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", path="/",
+                            secure=request.url.scheme == "https")
+
+    def device(request: Request, response: Response, s: Services = Depends(svc)) -> str:
+        """Anonymous browser identity from the HttpOnly cookie; created on first visit, refreshed on every call."""
+        token = request.cookies.get(COOKIE)
+        if not valid_token(token):
+            token = new_token()
+        set_identity_cookie(request, response, token)
+        return device_hash(s.secret, token)
+
+    def consented(dev: str = Depends(device), s: Services = Depends(svc)) -> str:
+        if s.store.consent(dev) != s.settings.notice_version:
+            raise HTTPException(403, "consent_required")
+        return dev
+
+    def limit(bucket: str):  # type: ignore[no-untyped-def]
+        def check(request: Request, s: Services = Depends(svc)) -> None:
+            client = request.client.host if request.client else "unknown"
+            if not s.limiter.allow(bucket, client):
+                log.warning("rate limit hit: bucket=%s client=%s", bucket, anon(client))
+                raise HTTPException(429, "Too many requests. Please wait a few minutes and try again.")
+        return Depends(check)
+
     @app.exception_handler(VoiceError)
-    async def voice_err(_: Request, e: VoiceError) -> JSONResponse:
+    async def voice_err(request: Request, e: VoiceError) -> JSONResponse:
+        log.warning("voice error on %s: %s (%s)", request.url.path, e, e.status)
         return JSONResponse({"detail": str(e)}, status_code=e.status)
 
     @app.exception_handler(AgentError)
     async def agent_err(_: Request, e: AgentError) -> JSONResponse:
         return JSONResponse({"detail": str(e)}, status_code=e.status)
 
-    async def tts(s: Services, text: str, lang: str | None = None) -> str | None:
+    async def tts(s: Services, text: str, lang: str | None = None) -> tuple[str | None, str | None]:
+        """Returns (audio_b64, problem). On failure the UI shows the text and says the voice is unavailable."""
         if not s.settings.voice_ready:
-            return None
+            return None, "Voice is not set up on this server."
         try:
-            return base64.b64encode(await s.voice.speak(text, lang)).decode()
-        except VoiceError:
-            return None  # the UI falls back to showing the text
+            return base64.b64encode(await s.voice.speak(text, lang)).decode(), None
+        except VoiceError as e:
+            log.warning("tts failed (%s): %s", lang, e)
+            return None, str(e)
 
+    # ---------- status, identity, consent, recovery ----------
     @app.get("/api/status")
     async def status(s: Services = Depends(svc)) -> dict[str, Any]:
         st = s.settings
         return {"voice_ready": st.voice_ready, "ai_ready": st.ai_ready,
                 "maps": "google" if st.maps_ready else "openstreetmap", "model": st.gemini_model,
-                "stt_model": st.sarvam_stt_model, "tts_model": st.sarvam_tts_model}
+                "stt_model": st.sarvam_stt_model, "tts_model": st.sarvam_tts_model,
+                "regions": all_regions(), "languages": language_table(),
+                "production_ready": production_ready(st), "privacy_contact_set": bool(st.grievance_contact.strip())}
 
+    @app.get("/api/regions")
+    async def regions() -> dict[str, Any]:
+        """Emergency and support contacts per country. Needs no AI service, consent or cookie."""
+        return {"regions": all_regions()}
+
+    class LocateIn(BaseModel):
+        lat: float | None = None
+        lng: float | None = None
+        query: str | None = Field(default=None, max_length=120)
+        country: str = Field(default="", max_length=4)
+
+    @app.post("/api/locate")
+    async def locate(body: LocateIn, s: Services = Depends(svc), _dev: str = Depends(consented),
+                     _: None = limit("locate")) -> dict[str, Any]:
+        """GPS -> country/area ("detected"), or a typed town/postcode -> coordinates/country ("manual")."""
+        try:
+            if body.lat is not None and body.lng is not None:
+                g = await s.doctors.reverse(body.lat, body.lng)
+            elif body.query and body.query.strip():
+                g = await s.doctors.geocode(body.query, body.country)
+            else:
+                raise HTTPException(400, "Share your location or type a town, city or postcode.")
+        except httpx.HTTPError as e:
+            raise HTTPException(502, "The map service could not be reached. Try again or choose your country.") from e
+        if not g:
+            raise HTTPException(404, "We could not find that place. Check the spelling, or try a nearby town or "
+                                     "a postcode.")
+        region = get_region(g.country)
+        return {"status": "detected" if g.kind == "gps" else "manual", "lat": g.lat, "lng": g.lng,
+                "label": g.label, "country": g.country, "region": region.code,
+                "supported": region.configured,
+                "message": None if region.configured else
+                ("We do not have verified emergency numbers for this country yet. In an emergency call your "
+                 "local emergency number.")}
+
+    @app.get("/api/me")
+    async def me(request: Request, s: Services = Depends(svc), dev: str = Depends(device)) -> dict[str, Any]:
+        consented = s.store.consent(dev) == s.settings.notice_version
+        if not consented:  # the page shows the notice whenever consent is missing (recorded once per version)
+            s.store.consent_event(dev, "notice_presented", s.settings.notice_version)
+        return {"consented": consented,
+                "notice_version": s.settings.notice_version, "grievance_contact": s.settings.grievance_contact,
+                "has_recovery_code": s.store.has_recovery(dev),
+                "backup_retention_days": s.settings.backup_retention_days, "conversations": len(s.store.list(dev)),
+                "secure_cookie": request.url.scheme == "https", "host": request.headers.get("host", "")}
+
+    class ConsentIn(BaseModel):
+        version: str = Field(max_length=40)
+
+    @app.post("/api/consent")
+    async def give_consent(body: ConsentIn, s: Services = Depends(svc), dev: str = Depends(device),
+                           _: None = limit("consent")) -> dict[str, str]:
+        if body.version != s.settings.notice_version:
+            raise HTTPException(409, "The privacy notice has changed. Please reload and read it again.")
+        s.store.set_consent(dev, body.version)
+        return {"status": "ok"}
+
+    @app.delete("/api/me")
+    async def forget_me(request: Request, response: Response, s: Services = Depends(svc),
+                        dev: str = Depends(device)) -> dict[str, Any]:
+        """Withdraw consent: delete every conversation of this browser and start a fresh identity."""
+        n = s.store.forget_device(dev, keep_audit=s.settings.consent_audit_after_withdrawal)
+        set_identity_cookie(request, response, new_token())
+        return {"deleted_conversations": n}
+
+    @app.post("/api/recovery-code")
+    async def make_recovery_code(s: Services = Depends(svc), dev: str = Depends(consented),
+                                 _: None = limit("recovery")) -> dict[str, str]:
+        code = new_recovery_code()
+        s.store.set_recovery(dev, code_hash(s.secret, code))  # replaces any older code
+        return {"code": code}
+
+    class RecoverIn(BaseModel):
+        code: str = Field(max_length=64)
+
+    @app.post("/api/recover")
+    async def recover(body: RecoverIn, request: Request, response: Response, s: Services = Depends(svc),
+                      dev: str = Depends(device), _: None = limit("recover")) -> dict[str, Any]:
+        if not normalize_code(body.code):
+            raise HTTPException(400, "That does not look like a recovery code.")
+        old = s.store.take_recovery(code_hash(s.secret, body.code))
+        if not old:
+            raise HTTPException(404, "That recovery code is not valid. Check it and try again.")
+        # Move the recovered history AND this browser's own conversations to a brand-new identity, then issue a
+        # new recovery code: the used code stops working and any other browser still holding the old identity
+        # loses access (recovery moves history; it is not account sync).
+        token = new_token()
+        new = device_hash(s.secret, token)
+        s.store.move_device(old, new)
+        s.store.move_device(dev, new)
+        code = new_recovery_code()
+        s.store.set_recovery(new, code_hash(s.secret, code))
+        set_identity_cookie(request, response, token)
+        return {"conversations": len(s.store.list(new)), "new_code": code}
+
+    @app.post("/api/signout")
+    async def sign_out(request: Request, response: Response, s: Services = Depends(svc),
+                       dev: str = Depends(device)) -> dict[str, str]:
+        """Disconnect this browser (e.g. a shared computer). Needs a recovery code so history is not orphaned."""
+        if not s.store.has_recovery(dev) and s.store.list(dev):
+            raise HTTPException(409, "Create a recovery code first, or delete your conversations.")
+        set_identity_cookie(request, response, new_token())
+        return {"status": "signed_out"}
+
+    # ---------- conversations ----------
     class SessionIn(BaseModel):
         language: str = "auto"
 
     @app.post("/api/session")
-    async def new_session(body: SessionIn, s: Services = Depends(svc)) -> dict[str, Any]:
+    async def new_session(body: SessionIn, s: Services = Depends(svc), dev: str = Depends(consented),
+                          _: None = limit("session")) -> dict[str, Any]:
         lang = body.language if body.language in LANGS else "auto"
-        sid = s.store.create(lang)
+        sid = s.store.create(lang, dev)
         greeting = GREETING[lang]
         s.store.add(sid, "assistant", greeting, "greeting")
+        audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None)
         return {"session_id": sid, "language": lang, "greeting": greeting,
-                "audio_b64": await tts(s, greeting, "en-IN" if lang == "en-IN" else None), "audio_mime": "audio/mpeg"}
+                "audio_b64": audio, "audio_mime": "audio/mpeg", "voice_problem": problem}
+
+    @app.get("/api/sessions")
+    async def list_sessions(s: Services = Depends(svc), dev: str = Depends(device)) -> dict[str, Any]:
+        return {"sessions": s.store.list(dev)}
+
+    @app.delete("/api/sessions")
+    async def delete_all(confirm: str = "", s: Services = Depends(svc), dev: str = Depends(device)) -> dict[str, Any]:
+        if confirm != "delete-all":
+            raise HTTPException(400, "Confirmation missing.")
+        return {"deleted": s.store.delete_all(dev)}
 
     @app.get("/api/session/{sid}")
-    async def get_history(sid: str, s: Services = Depends(svc)) -> dict[str, Any]:
-        if not s.store.exists(sid):
+    async def get_history(sid: str, s: Services = Depends(svc), dev: str = Depends(device)) -> dict[str, Any]:
+        if not s.store.owned(sid, dev):
             raise HTTPException(404, "Session not found")
         return {"session_id": sid, "turns": s.store.history(sid)}
 
+    class RenameIn(BaseModel):
+        title: str = Field(min_length=1, max_length=80)
+
+    @app.patch("/api/session/{sid}")
+    async def rename_session(sid: str, body: RenameIn, s: Services = Depends(svc),
+                             dev: str = Depends(device)) -> dict[str, str]:
+        title = " ".join(body.title.split())
+        if not title or not s.store.rename(sid, dev, title):
+            raise HTTPException(404, "Session not found")
+        return {"title": title}
+
     @app.delete("/api/session/{sid}")
-    async def delete_session(sid: str, s: Services = Depends(svc)) -> dict[str, str]:
-        if not s.store.delete(sid):
+    async def delete_session(sid: str, s: Services = Depends(svc), dev: str = Depends(device)) -> dict[str, str]:
+        if not s.store.delete(sid, dev):
             raise HTTPException(404, "Session not found")
         return {"status": "deleted"}
 
+    # ---------- one conversational turn ----------
     @app.post("/api/turn")
     async def turn(
         session_id: str = Form(...),
@@ -121,23 +336,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         text: str | None = Form(None),
         lat: float | None = Form(None),
         lng: float | None = Form(None),
-        place: str | None = Form(None),
+        place: str | None = Form(None, max_length=120),
         radius_km: int = Form(25),
+        country: str = Form("", max_length=4),
         audio: UploadFile | None = File(None),
         s: Services = Depends(svc),
+        dev: str = Depends(consented),
+        _: None = limit("turn"),
     ) -> dict[str, Any]:
-        if not s.store.exists(session_id) and not (s.settings.resume_sessions and s.store.resume(session_id, language)):
+        known = s.store.owned(session_id, dev) or (
+            s.settings.resume_sessions and not s.store.exists(session_id) and s.store.resume(session_id, language, dev))
+        if not known:
             raise HTTPException(404, "Session not found. Please start again.")
         if s.store.count(session_id) >= s.settings.max_turns_per_session:
             raise HTTPException(429, "This conversation is very long. Please start a new one.")
-        lang = language if language in LANGS else "auto"
+        if dev in s.busy_devices:
+            raise HTTPException(429, "Please wait for the current answer to finish.")
+        s.busy_devices.add(dev)  # claimed before any await, so two parallel requests cannot both pass the check
+        try:
+            await asyncio.wait_for(s.turn_slots.acquire(), timeout=20)
+        except TimeoutError as e:
+            s.busy_devices.discard(dev)
+            raise HTTPException(503, "MediMitra is busy right now. Please try again in a moment.") from e
+        try:
+            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, audio, country)
+        finally:
+            s.busy_devices.discard(dev)
+            s.turn_slots.release()
 
-        # 1. Hear: speech-to-text (or typed text).
+    async def _turn(s: Services, session_id: str, language: str, text: str | None, lat: float | None,
+                    lng: float | None, place: str | None, radius_km: int, audio: UploadFile | None,
+                    country: str = "") -> dict[str, Any]:
+        lang = language if language in LANGS else "auto"
+        region = get_region(country)
+
+        # 1. Hear: speech-to-text (or typed text). Audio stays in memory and is discarded after transcription.
         heard_lang = None
         if audio is not None:
-            data = await audio.read()
+            data = await audio.read(s.settings.max_audio_bytes + 1)
             await audio.close()
+            if len(data) > s.settings.max_audio_bytes:
+                raise HTTPException(413, "That recording is too long. Please keep each question under 30 seconds.")
+            secs = wav_seconds(data)
+            if secs is not None and secs > s.settings.max_audio_seconds:
+                raise HTTPException(413, "That recording is too long. Please keep each question under 30 seconds.")
             tr = await s.voice.transcribe(data, audio.content_type or "audio/wav", lang)
+            del data
             user_text, heard_lang = tr.text, tr.language
         else:
             user_text = (text or "").strip()[:2000]
@@ -153,30 +397,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async def find_doctors(args: dict[str, Any]) -> dict[str, Any]:
             nonlocal doctors
-            c_lat, c_lng, where = lat, lng, "your location"
+            c_lat, c_lng, where, cc = lat, lng, "your location", region.code
             p = (args.get("place") or place or "").strip()
             if p and (c_lat is None or args.get("place")):
-                g = await s.doctors.geocode(p)
+                g = await s.doctors.geocode(p, region.code)
                 if g:
-                    c_lat, c_lng, where = g
+                    c_lat, c_lng, where, cc = g.lat, g.lng, g.label, g.country
+                else:
+                    return {"error": f"could not find the place '{p}'; ask for a nearby town, city or postcode"}
             if c_lat is None or c_lng is None:
-                return {"error": "location unknown; ask the person for their town or to tap the location button"}
-            res = await s.doctors.search(str(args.get("specialty") or "general physician"), c_lat, c_lng,
-                                         int(args.get("radius_km") or radius_km))
+                return {"error": "location unknown; ask the person for their town, city or postcode, or to set "
+                                 "location"}
+            specialty = str(args.get("specialty") or "general physician")
+            res = await s.doctors.search(specialty, c_lat, c_lng, int(args.get("radius_km") or radius_km),
+                                         country=cc)
             doctors = {**res.to_dict(), "near": where}
+            if "emergency" in specialty.lower() or "hospital" in specialty.lower():
+                doctors["note"] = (LISTINGS_NOTE + " " + (doctors.get("note") or "")).strip()
             return doctors
 
-        # 2. Safety first: deterministic red flags on the person's own words.
+        # 2. Safety first: deterministic red flags on the person's own words. Works without any AI service.
         flag = check_patient_text(user_text)
         if flag:
-            reply = flag.message(reply_lang)
-            emergency = {"reasons": flag.reasons, "crisis": flag.crisis,
-                         "numbers": [{"label": "Call 112", "tel": "112"}, {"label": "Tele MANAS 14416", "tel": "14416"}]
-                         if flag.crisis else [{"label": "Call 108 Ambulance", "tel": "108"},
-                                              {"label": "Call 112", "tel": "112"}]}
+            reply = flag.message(reply_lang, region)
+            emergency = {"reasons": flag.reasons, "crisis": flag.crisis, "region": region.code,
+                         "numbers": region.crisis_buttons() if flag.crisis else region.emergency_buttons()}
             if not flag.crisis and (lat is not None or place):
                 try:
-                    await find_doctors({"specialty": "emergency", "radius_km": 20})
+                    await find_doctors({"specialty": "hospital emergency", "radius_km": 20})
                 except Exception:  # never let a lookup failure hide the emergency message
                     doctors = None
             s.store.add(session_id, "assistant", reply, "emergency")
@@ -191,43 +439,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    if lat is not None and lng is not None else
                    f"Person said they are in {place}; search radius {radius_km} km." if place else
                    "Person's location is not known yet.")
-            note = f"{LANG_NOTE[lang]} {loc}"
+            note = f"{LANG_NOTE[lang]} {loc} {region.prompt_note()}"
             ans = await s.agent.reply(history, note, find_doctors)
             reply = ans.text
             s.store.add(session_id, "assistant", reply)
 
         # 4. Speak: text-to-speech in the language actually written.
         speak_lang = detect_language(reply, reply_lang)
+        audio_out, problem = await tts(s, reply, speak_lang)
         return {"transcript": user_text, "heard_language": heard_lang, "reply": reply,
-                "reply_language": speak_lang, "audio_b64": await tts(s, reply, speak_lang),
+                "reply_language": speak_lang, "audio_b64": audio_out, "voice_problem": problem,
                 "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors}
 
+    # ---------- doctors, summary, tts ----------
     class DoctorsIn(BaseModel):
-        specialty: str = "general physician"
+        specialty: str = Field(default="general physician", max_length=80)
         lat: float | None = None
         lng: float | None = None
         place: str | None = Field(default=None, max_length=120)
         radius_km: int = 25
+        country: str = Field(default="", max_length=4)
 
     @app.post("/api/doctors")
-    async def doctors(body: DoctorsIn, s: Services = Depends(svc)) -> dict[str, Any]:
-        lat, lng, where = body.lat, body.lng, "your location"
+    async def doctors(body: DoctorsIn, s: Services = Depends(svc), _dev: str = Depends(consented),
+                      _: None = limit("doctors")) -> dict[str, Any]:
+        lat, lng, where, cc = body.lat, body.lng, "your location", get_region(body.country).code
         if (lat is None or lng is None) and body.place:
-            g = await s.doctors.geocode(body.place)
+            g = await s.doctors.geocode(body.place, cc)
             if not g:
-                raise HTTPException(404, "Could not find that place.")
-            lat, lng, where = g
+                raise HTTPException(404, "We could not find that place. Try a nearby town, city or postcode.")
+            lat, lng, where, cc = g.lat, g.lng, g.label, g.country
         if lat is None or lng is None:
-            raise HTTPException(400, "Share your location or type a town name.")
-        res = await s.doctors.search(body.specialty, lat, lng, body.radius_km)
-        return {**res.to_dict(), "near": where}
+            raise HTTPException(400, "Share your location or type a town, city or postcode.")
+        res = await s.doctors.search(body.specialty, lat, lng, body.radius_km, country=cc)
+        out = {**res.to_dict(), "near": where}
+        if "emergency" in body.specialty.lower() or "hospital" in body.specialty.lower():
+            out["note"] = (LISTINGS_NOTE + " " + (out.get("note") or "")).strip()
+        return out
 
     class SummaryIn(BaseModel):
         session_id: str
 
     @app.post("/api/summary")
-    async def summary(body: SummaryIn, s: Services = Depends(svc)) -> dict[str, Any]:
-        if not s.store.exists(body.session_id):
+    async def summary(body: SummaryIn, s: Services = Depends(svc), dev: str = Depends(device),
+                      _: None = limit("summary")) -> dict[str, Any]:
+        if not s.store.owned(body.session_id, dev):
             raise HTTPException(404, "Session not found")
         hist = [{"role": t["role"], "text": t["text"]} for t in s.store.history(body.session_id)
                 if t["kind"] in ("chat", "emergency")]
@@ -236,10 +492,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await s.agent.summarize(hist)
 
     class TtsIn(BaseModel):
-        text: str = Field(min_length=1, max_length=2400)
+        text: str = Field(min_length=1, max_length=600)
 
     @app.post("/api/tts")
-    async def speak(body: TtsIn, s: Services = Depends(svc)) -> Response:
+    async def speak(body: TtsIn, s: Services = Depends(svc), _dev: str = Depends(consented),
+                    _: None = limit("tts")) -> Response:
         return Response(await s.voice.speak(body.text), media_type="audio/mpeg")
 
     @app.get("/healthz")

@@ -1,0 +1,10 @@
+# EXAMPLE for a named Cloudflare Tunnel with a stable hostname. NOT applied: needs your Cloudflare account,
+# a domain on Cloudflare, and your approval. Steps are in docs/HOSTING.md.
+tunnel: medimitra
+credentials-file: /Users/YOU/.cloudflared/<TUNNEL-UUID>.json
+ingress:
+  - hostname: beta.example.in
+    service: http://127.0.0.1:8010
+    originRequest:
+      connectTimeout: 10s
+  - service: http_status:404

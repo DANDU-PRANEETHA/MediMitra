@@ -1,18 +1,96 @@
-# Status (29 Nov 2026)
+# Status (29 Nov 2026) — controlled private beta on a development Mac
+
+## Owner setup and pre-release checks (latest)
+- Backup/restore drill on an isolated copy with a throwaway key: backup, destroy, restore, fresh server process;
+  same browser and recovery code recovered their conversation. Live backup key not generated (owner action).
+- Gemini: both configured models exist; primary on free-tier quota (429), backup answers. Client timeouts now fall
+  through to the backup model; each answer is bounded by `GEMINI_TURN_DEADLINE_S` (45 s).
+- Runbook (`OPERATIONS.md`): paid-tier switch, budgets, quotas; named-tunnel effects on identities, history,
+  recovery codes, HTTPS and cookies; full list of places for the privacy contact.
+- `.gitignore` covers key, export and backup file names; secret scan of all commit candidates and history clean.
+- 91 automated tests; ruff clean; pip-audit 0 advisories.
+
+## Global correction (latest)
+- Country configuration in `app/regions/` (India, United Kingdom, United States, international fallback); every
+  contact has country, kind, number, purpose, scope, official source and verification date.
+- Emergency replies, crisis lines, AI prompt context, footer and consent screen all come from the person's country;
+  unknown countries get "call your local emergency number" and never a guessed number.
+- Worldwide geocoding (OpenStreetMap / Google) with India PIN, UK postcode and US ZIP detection, reverse geocoding
+  for GPS, and four distinct states: detected, entered, not found, no verified numbers for that country.
+- Provider language map in `app/languages.py`; UI offers only languages tested end to end.
+- Hardening: DB/secret files 0600 and data/ 0700, no uvicorn access log (it held raw IPs), consent rate limit,
+  race-free one-turn-per-browser check, clean errors for a missing/invalid backup key.
+- Automated tests (all offline / mocked providers) + live checks recorded in the final report.
+
+
+## Product decisions implemented (this release)
+- Anonymous identity in an HttpOnly/SameSite=Lax/Secure cookie; DB holds only an HMAC; CSRF header + Origin check.
+- Multiple conversations per browser; rename, delete one, delete all, delete everything & withdraw consent.
+- No automatic expiry; deletion ledger, secure_delete, WAL truncation; encrypted backups (14 days) and restore that
+  cannot resurrect deletions; operator CLI `python -m app.admin`.
+- Optional single-use, rotating recovery codes; identity-loss warning in the drawer.
+- Consent notice (versioned) + full privacy notice; 112 always visible without consent or AI.
+- India emergency: 112 (MHA ERSS) and Tele-MANAS 14416 / 1800-89-14416 (now in `app/regions/india.py`); no 108/102.
+- India locations: 6-digit PIN codes, India-only geocodes, Indian short addresses; listings note for hospitals.
+- Limits: body size, 35 s audio, 4 concurrent AI turns, one turn per browser, new recover/recovery buckets.
+- Hosting scripts in `deploy/` (run with caffeinate and trusted proxy headers; launchd and named-tunnel examples).
+- Docs: DATA_LIFECYCLE.md, HOSTING.md, PRIVACY_READINESS.md.
+
 
 ## Done and verified
 - Voice loop in the browser with a real Telugu clip: transcript → Telugu answer spoken → auto re-listen.
-- Text mode; doctor finder near Vijayawada (OSM fallback) with cards; emergency card (Telugu and English);
-  doctor summary dialog; mobile layout (375 px).
-- 35 automated tests (safety, doctor ranking/parsing, agent tool loop, API with zero keys); ruff clean.
+- Text mode; doctor finder with cards; emergency card (Telugu and English); doctor summary; mobile layout.
 - Docker image builds and boots with zero keys; emergency path works inside the container.
+- Fixes from the technical discovery (verified in the browser and/or by tests):
+  - **"Didn't hear anything"**: silence no longer ends the conversation. After 10 s it says "Still listening… take
+    your time"; only after 45 s it pauses politely. Lower, adaptive speech threshold; short dips between syllables
+    no longer reset speech detection. A watchdog reports a microphone that stops sending audio. `?debug=1` shows
+    live mic levels for tuning on a device.
+  - **Voice not speaking**: answers play through a media element unlocked on the first tap (not muted by the iPhone
+    silent switch), with Web Audio as fallback; the mic is released during playback on iPhone so sound uses the
+    speaker; "interrupted" audio state is resumed. If speech fails, the server logs it and the UI says
+    "Voice is unavailable right now" instead of staying silent.
+  - **Conversation history** (superseded by the cookie identity above): each browser gets an anonymous device id; conversations belong to it, survive page
+    refresh and "New chat", and are listed in the drawer (open, continue, delete). Other browsers cannot read them.
+  - **Location**: a dialog with "Use my current location" or a typed town (sent as `place`), and specific messages
+    for blocked / unavailable / timed-out / non-https.
+  - **Radius**: moved from the dock into the doctor card ("Search within 25 km"); changing it re-runs the search.
+  - **Language dropdown**: explicit option colours (now part of the white + red theme).
+  - **Scrollbars**: the scroll area spans the full width (scrollbar at the window edge), thin and dark.
+  - **Abuse protection**: per-IP rate limits on paid endpoints; `/api/tts` limited to 600 characters.
+  - **Gemini quota**: when one model's quota is used up the backup model is used, and the exhausted model is
+    skipped for a minute.
+
+## Release hardening (29 Nov 2026)
+- Dependencies: FastAPI 0.115.6 → 0.165.0, Starlette 0.41.3 → 1.10.0, python-multipart 0.0.20 → 0.0.34,
+  pytest 8.3.4 → 9.0.3. pip-audit: 14 advisories before, 0 after (`requirements.lock` holds the full pinned set).
+- API bodies must declare a valid Content-Length (chunked or negative lengths refused before parsing).
+- Consent event ledger (presented / given / withdrawn, no content); retention after withdrawal behind a setting, off.
+- `python -m app.admin readiness`, start-up blocker warnings, `production_ready` in `/api/status`.
+- Backup key moved outside the project; backups refuse a key inside the backup folder; `export-orphans` (encrypted).
+- White + red theme with the animated red orb (CSS only; `orbError()` visual hook in app.js).
+- Runbooks: `docs/OPERATIONS.md` (backups, named tunnel, Gemini production, log retention, contact, data, languages).
 
 ## Pending
-- `GOOGLE_MAPS_API_KEY` (needs a Google Cloud project with billing) for rating-ranked doctors.
-- HTTPS deployment so phones can use the microphone.
-- Telugu wording review by a Telugu-speaking clinician.
+- Generate the live backup key (`python -m app.admin genkey`), store it off the Mac, schedule backups.
+- Delete `data/smoke.db` (synthetic test data; awaiting approval).
+- Rate limits are per IP: people behind one mobile carrier NAT share a budget.
+- EU and other countries: add a region module only after verifying numbers on official sources.
+- Named Cloudflare tunnel with a stable hostname (needs owner approval + Cloudflare account); quick-tunnel hostname
+  changes disconnect all browsers.
+- Fill `GRIEVANCE_CONTACT`; Telugu/Hindi versions of the privacy notice; legal review items in PRIVACY_READINESS.md.
+- Use a **paid** Gemini key before real users (unpaid-tier content may be used by Google and seen by reviewers).
+- Install the launchd jobs and run `python -m app.admin genkey` + a first backup (not done: changes the Mac's setup).
+- Decide what to do with the 14 orphaned pre-identity conversations (`python -m app.admin orphans`).
+- Test on a real iPhone and Android phone (playback route, mic levels with `?debug=1`).
+- The Gemini key in use has hit its free-tier quota for `gemini-3.5-flash`; answers currently come from the
+  backup model (slower). A paid or separate key is needed for the demo.
+- `GOOGLE_MAPS_API_KEY` for rating-ranked doctors; permanent HTTPS hosting; Telugu wording review.
+- No frontend unit/e2e test suite yet (verified manually in the browser with the fake-mic hook).
 
 ## Assumptions / limitations
-- Not a medical device; answers are general guidance. Red-flag list is rule-based and not exhaustive.
-- Gemini API data terms depend on the key's tier (free tier may use data to improve products).
-- No user accounts; a session id in the browser is the only handle to a conversation.
+- Not a medical device; red-flag list is rule-based and not exhaustive.
+- Conversations are tied to a browser profile + website hostname, not a person or device: clearing site data,
+  another browser/device, a hostname change or a 400-day absence loses access unless a recovery code was saved.
+- Backups and file-system snapshots may hold deleted data until they expire; no forensic deletion is claimed.
+- Rate limits are in memory, per server process.

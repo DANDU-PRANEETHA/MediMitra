@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b14">
+  <meta name="theme-color" content="#ffffff">
   <title>MediMitra Voice</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
@@ -14,8 +14,8 @@
 
   <header class="top">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><circle cx="16" cy="16" r="14" fill="url(#mk)"/><path d="M9 17h4l2-5 3 9 2-4h3" fill="none" stroke="#06101f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div><b>MediMitra</b><span>Voice health companion</span></div>
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef4444"/><stop offset="1" stop-color="#991b1b"/></linearGradient></defs><circle cx="16" cy="16" r="14" fill="url(#mk)"/><path d="M9 17h4l2-5 3 9 2-4h3" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>MediMitra <em class="beta" title="Private beta running on a development server">Private beta</em></b><span>Voice health companion</span></div>
     </div>
     <div class="top-actions">
       <label class="lang" title="Language">
@@ -57,16 +57,10 @@
 
   <footer class="dock">
     <div class="loc" id="loc">
-      <button class="chip" id="btn-loc" aria-label="Use my location">
+      <button class="chip" id="btn-loc" aria-label="Set your location for finding doctors" title="Your location, used to find nearby doctors">
         <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
-        <span id="loc-label">Use my location</span>
+        <span id="loc-label">Set location</span>
       </button>
-      <select class="chip" id="radius" aria-label="Search radius">
-        <option value="10">10 km</option>
-        <option value="25" selected>25 km</option>
-        <option value="50">50 km</option>
-        <option value="100">100 km</option>
-      </select>
     </div>
     <div class="controls">
       <button class="ctl" id="btn-type" aria-label="Type instead">
@@ -87,26 +81,124 @@
       <input id="typed" maxlength="2000" autocomplete="off" placeholder="Type your health question…" aria-label="Type your question">
       <button type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></svg></button>
     </form>
-    <p class="fine">Not a doctor · Emergency? Call <a href="tel:108">108</a></p>
+    <p class="fine">Not a doctor · <span id="fine-emergency">Emergency? Call your local emergency number</span> · <button class="link" id="btn-privacy" type="button">Privacy</button></p>
   </footer>
 
-  <aside class="drawer" id="drawer" aria-label="Conversation" hidden>
+  <aside class="drawer" id="drawer" aria-label="Your conversations" hidden>
     <div class="drawer-head">
-      <b>Conversation</b>
+      <b>Your conversations</b>
       <div>
-        <button class="text-btn" id="btn-new">New chat</button>
+        <button class="text-btn" id="btn-new">+ New chat</button>
         <button class="icon-btn" id="btn-close-drawer" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
     </div>
-    <ol class="thread" id="thread"></ol>
-    <p class="src">Your voice is turned into text by Sarvam AI and answered by Google Gemini. Audio is never stored; only this text is, until you delete it.</p>
-    <button class="text-btn danger" id="btn-delete">Delete this conversation</button>
+    <section class="view" id="view-list">
+      <ul class="chat-list" id="chat-list"></ul>
+      <details class="data-box" id="data-box">
+        <summary>Keep or move your conversations</summary>
+        <p class="warn">Your conversations are linked to <b>this browser on this website</b> by a private cookie, not to your name or phone. If you clear this site's cookies or browsing data, use a different browser or device, or the website address changes, they will not show here. A recovery code lets you get them back.</p>
+        <p class="muted" id="rc-state"></p>
+        <div class="data-actions">
+          <button class="text-btn primary" id="btn-make-code">Create recovery code</button>
+          <button class="text-btn" id="btn-use-code">Use a recovery code</button>
+          <button class="text-btn" id="btn-signout" title="For a shared computer">Disconnect this browser</button>
+        </div>
+      </details>
+      <details class="data-box danger-box">
+        <summary>Delete</summary>
+        <div class="data-actions">
+          <button class="text-btn danger" id="btn-delete-all">Delete all conversations</button>
+          <button class="text-btn danger" id="btn-forget">Delete everything &amp; withdraw consent</button>
+        </div>
+      </details>
+    </section>
+    <section class="view" id="view-thread" hidden>
+      <div class="thread-head">
+        <button class="text-btn" id="btn-back">← All conversations</button>
+      </div>
+      <b class="thread-title" id="thread-title"></b>
+      <ol class="thread" id="thread"></ol>
+      <div class="thread-actions">
+        <button class="text-btn primary" id="btn-continue">Continue this chat</button>
+        <button class="text-btn" id="btn-rename">Rename</button>
+        <button class="text-btn danger" id="btn-delete">Delete</button>
+      </div>
+    </section>
+    <p class="src">Conversations are kept as text on this server, linked only to this browser, until you delete them. Audio is never stored. <button class="link" id="btn-privacy2" type="button">Privacy notice</button></p>
   </aside>
+
+  <dialog class="sheet" id="loc-dlg" aria-label="Your location">
+    <div class="sheet-head"><b>Where are you?</b><button class="icon-btn" id="loc-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <button class="text-btn primary wide" id="loc-gps">
+      <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+      Use my current location
+    </button>
+    <p class="or">or type your town, city or postcode</p>
+    <form class="loc-form" id="loc-form">
+      <input id="loc-town" maxlength="120" autocomplete="address-level2" placeholder="e.g. Guntur, 522002, Leeds, SW1A 1AA, 10001" aria-label="Town or area">
+      <button type="submit" class="text-btn primary">Save</button>
+    </form>
+    <p class="loc-msg" id="loc-msg" role="status" aria-live="polite"></p>
+    <label class="country-row">Country for emergency numbers
+      <select id="loc-country" aria-label="Country"></select>
+    </label>
+    <p class="muted" id="country-note"></p>
+    <div class="sheet-actions"><button class="text-btn" id="loc-clear" hidden>Clear location</button></div>
+  </dialog>
 
   <dialog class="sheet" id="summary-dlg" aria-label="Summary for your doctor">
     <div class="sheet-head"><b>Summary for your doctor</b><button class="icon-btn" id="btn-close-summary" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="summary-body" class="summary-body"></div>
     <div class="sheet-actions"><button class="text-btn" id="btn-copy">Copy</button><button class="text-btn" id="btn-print">Print</button></div>
+  </dialog>
+
+  <dialog class="sheet" id="consent-dlg" aria-label="Before you start">
+    <div class="sheet-head"><b>Before you start</b></div>
+    <div id="consent-sos"><p class="call sos">Emergency? Call your local emergency number now</p></div>
+    <ul class="notice-list">
+      <li>MediMitra gives general health information. It is <b>not a doctor</b>, cannot diagnose, and <b>cannot call an ambulance</b>.</li>
+      <li>What you say is turned into text by <b>Sarvam AI</b> and answered by <b>Google Gemini</b>. These services may process it in other countries.</li>
+      <li>Your conversations are saved as text on our server, linked only to this browser, <b>until you delete them</b>. Audio is not saved.</li>
+      <li>You can delete one or all conversations, or withdraw consent, at any time from the conversations panel.</li>
+      <li>This is a private beta for adults. Please use it only if you are 18 or older.</li>
+    </ul>
+    <button class="link" id="consent-more" type="button">Read the full privacy notice</button>
+    <label class="check"><input type="checkbox" id="consent-ok"> I am 18 or older and I agree to this use of my information.</label>
+    <div class="sheet-actions"><button class="text-btn primary" id="consent-accept" disabled>Agree and continue</button></div>
+  </dialog>
+
+  <dialog class="sheet" id="privacy-dlg" aria-label="Privacy notice">
+    <div class="sheet-head"><b>Privacy notice</b><button class="icon-btn" id="privacy-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="notice">
+      <p><b>Status:</b> private beta on a development server. Version <span id="notice-ver"></span>.</p>
+      <h4>What we collect and why</h4>
+      <p>The text of your questions and our answers (your voice is converted to text and the audio is discarded), the language you choose, and, only when you share it, your approximate location or town to find nearby doctors. We use this only to answer you, keep your conversation history for you, and make a summary when you ask.</p>
+      <h4>Who processes it</h4>
+      <p>Sarvam AI (speech to text and text to speech; may process data outside India), Google Gemini (answers; may process data in other countries), Google Maps or OpenStreetMap (place lookups), and Cloudflare (secure connection to our server). The location you type or share is sent to the map service; your conversations are not.</p>
+      <h4>How long we keep it</h4>
+      <p>Until you delete it. There is no automatic expiry. Encrypted backups are kept for up to <span id="notice-backup"></span> days; a conversation you delete is removed from the live database at once and cannot come back from a backup restore, but an encrypted backup copy may exist until that backup expires.</p>
+      <h4>Your identity</h4>
+      <p>No account, name, phone or email. A private browser cookie links your conversations to this browser. Clearing site data loses access unless you saved a recovery code. We store only a scrambled form of the cookie and of recovery codes.</p>
+      <h4>Your choices</h4>
+      <p>Rename or delete any conversation, delete all conversations, or delete everything and withdraw consent, from the conversations panel. Withdrawing consent does not affect processing already done.</p>
+      <h4>Contact for questions or complaints</h4>
+      <p id="notice-contact"></p>
+      <p class="muted">This notice describes the beta's technical behaviour. It has not been reviewed by a lawyer and is not a statement of legal compliance.</p>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="code-dlg" aria-label="Recovery code">
+    <div class="sheet-head"><b id="code-title">Recovery code</b><button class="icon-btn" id="code-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="code-show" hidden>
+      <p>Save this code somewhere safe (a photo, notes app or paper). It is shown <b>only once</b>. Anyone with it can open your conversations.</p>
+      <p class="code" id="code-value"></p>
+      <div class="sheet-actions"><button class="text-btn primary" id="code-copy">Copy</button></div>
+    </div>
+    <form id="code-form" hidden>
+      <p>Enter a recovery code to bring those conversations to this browser. The code then stops working and you get a new one.</p>
+      <input id="code-input" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXXX-XXXXXXX-XXXXXXX" aria-label="Recovery code">
+      <div class="sheet-actions"><button type="submit" class="text-btn primary">Recover</button></div>
+    </form>
   </dialog>
 
   <div class="toast" id="toast" role="alert" hidden></div>

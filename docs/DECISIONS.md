@@ -13,3 +13,28 @@
 6. **Request/response voice** (not streaming) — simplest reliable path for the deadline; streaming is a
    later latency upgrade.
 7. **Kavitha (bulbul:v4-flash) at 1.0 pace**, chosen by the team.
+8. *(Superseded by 11.)* **Anonymous device ids instead of logins** for conversation history: no personal data, works today; real
+   accounts (with consent and data-protection duties) can come later.
+9. **Silence never ends a conversation quickly**: a 10 s nudge and a 45 s pause replace the 12 s hard stop.
+10. **Radius lives in the doctor card**, where it has an effect, instead of the always-visible dock.
+11. **Anonymous identity in an HttpOnly cookie** (server-generated 256-bit token; DB stores only an HMAC). Replaces the
+    localStorage id, which page scripts could read. No registration. Fixed product decision.
+12. **Optional recovery codes** (~103 bits, HMAC-stored, single use, rotated on use) instead of accounts. Recovery
+    *moves* history to a new identity; it is not multi-device sync.
+13. **Keep conversations until the user deletes them**; deletion ledger + secure_delete + WAL truncation; encrypted
+    backups kept 14 days. Fixed product decision.
+14. *(Superseded by 17.)* **112 as the one emergency number**, Tele-MANAS 14416 for mental-health support; no 108/102 (state-specific).
+    Emergency replies are deterministic and work without Gemini or Sarvam.
+15. **Stay on Mac + Cloudflare Tunnel** for the private beta; recommend a named tunnel (needs owner approval).
+16. Orphaned pre-identity conversations are kept, hidden, and handled only by operator commands.
+17. **Global, country-aware configuration** (product-owner decision, 29 Nov 2026): India, UK, US configured; any
+    other country uses an international fallback with no numbers. The country comes from GPS/typed location or a
+    manual choice, and is only suggested from the device time zone.
+18. **Languages are offered only when tested end to end** (Sarvam STT -> Gemini -> Sarvam TTS); English is "partial"
+    because the only English voice has an Indian accent.
+19. **Patched dependency line** (29 Nov 2026): FastAPI 0.165 / Starlette 1.10 / python-multipart 0.0.34 after
+    pip-audit; direct pins in `requirements.txt`, full set in `requirements.lock`.
+20. **Consent events are recorded without content; keeping them after withdrawal is opt-in**
+    (`CONSENT_AUDIT_AFTER_WITHDRAWAL`, default off) until legal review, because the current notice promises erasure.
+21. **Backup key lives outside the project and never with the backups**; losing it makes backups unreadable by design.
+22. **White + red visual theme**; the orb is the only strongly coloured element (product-owner request).

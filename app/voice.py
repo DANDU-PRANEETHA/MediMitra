@@ -25,6 +25,23 @@ class Transcript:
     language: str  # BCP-47 like te-IN / en-IN
 
 
+def wav_seconds(data: bytes) -> float | None:
+    """Duration of a PCM WAV from its header, or None if it is not a plain WAV (then the byte limit applies)."""
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    pos, rate = 12, 0
+    block = 0
+    while pos + 8 <= len(data):
+        cid, size = data[pos:pos + 4], int.from_bytes(data[pos + 4:pos + 8], "little")
+        if cid == b"fmt " and size >= 16:
+            rate = int.from_bytes(data[pos + 12:pos + 16], "little")  # byte rate
+        elif cid == b"data":
+            block = min(size, len(data) - pos - 8)
+            break
+        pos += 8 + size + (size & 1)
+    return block / rate if rate else None
+
+
 def detect_language(text: str, fallback: str = "en-IN") -> str:
     """Pick a TTS language from the script actually used in the text."""
     if TELUGU.search(text):
