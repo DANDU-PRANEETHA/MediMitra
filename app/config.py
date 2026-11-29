@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     google_maps_api_key: str = ""
     nominatim_user_agent: str = "MediMitraVoice/0.1 (hackathon prototype)"
 
+    # On serverless hosts each instance has its own /tmp database; let a turn continue on a fresh instance.
+    resume_sessions: bool = False
     max_turns_per_session: int = 80
     max_audio_bytes: int = 6 * 1024 * 1024
 

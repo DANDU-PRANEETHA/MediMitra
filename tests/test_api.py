@@ -58,3 +58,14 @@ def test_doctors_endpoint_needs_location(client):
 def test_tts_without_key_is_clear_error(client):
     r = client.post("/api/tts", json={"text": "hello"})
     assert r.status_code >= 500 or r.status_code == 503
+
+
+def test_resume_lets_a_turn_continue_on_a_fresh_instance(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from tests.conftest import make_settings
+    c = TestClient(create_app(make_settings(tmp_path, resume_sessions=True)))
+    r = c.post("/api/turn", data={"session_id": "a" * 32, "text": "chest pain"})
+    assert r.status_code == 200 and r.json()["emergency"]
+    assert c.post("/api/turn", data={"session_id": "../etc", "text": "hi"}).status_code == 404

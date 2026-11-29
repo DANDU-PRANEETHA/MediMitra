@@ -47,8 +47,18 @@ class Store:
     def create(self, language: str) -> str:
         sid = uuid.uuid4().hex
         with self._conn() as c:
-            c.execute("INSERT INTO sessions (id, language, created_at) VALUES (?,?,?)", (sid, language, now()))
+            c.execute("INSERT INTO sessions (id, language, created_at) VALUES (?,?,?)",
+                      (sid, language, now()))
         return sid
+
+    def resume(self, sid: str, language: str) -> bool:
+        """Re-create a well-formed session id this server instance has not seen (serverless cold start)."""
+        if not (len(sid) == 32 and all(ch in "0123456789abcdef" for ch in sid)):
+            return False
+        with self._conn() as c:
+            c.execute("INSERT OR IGNORE INTO sessions (id, language, created_at) VALUES (?,?,?)",
+                      (sid, language, now()))
+        return True
 
     def exists(self, sid: str) -> bool:
         with self._conn() as c:

@@ -126,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audio: UploadFile | None = File(None),
         s: Services = Depends(svc),
     ) -> dict[str, Any]:
-        if not s.store.exists(session_id):
+        if not s.store.exists(session_id) and not (s.settings.resume_sessions and s.store.resume(session_id, language)):
             raise HTTPException(404, "Session not found. Please start again.")
         if s.store.count(session_id) >= s.settings.max_turns_per_session:
             raise HTTPException(429, "This conversation is very long. Please start a new one.")
