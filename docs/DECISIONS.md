@@ -38,3 +38,7 @@
     (`CONSENT_AUDIT_AFTER_WITHDRAWAL`, default off) until legal review, because the current notice promises erasure.
 21. **Backup key lives outside the project and never with the backups**; losing it makes backups unreadable by design.
 22. **White + red visual theme**; the orb is the only strongly coloured element (product-owner request).
+23. **A typed emergency is never refused by a limit** (6 Dec 2026). Over the rate limit or question cap it is answered
+    with the call card only: nothing saved, no hospital search, no voice. Consent and ownership are still required.
+24. **A negation only counts next to the phrase, within the same clause**; when unsure the rules escalate.
+25. **Speech-to-text has a 12 s budget** (`STT_TIMEOUT_S`) with one retry only if no connection was made.

@@ -1,4 +1,5 @@
 """Sarvam AI speech-to-text (Saaras) and text-to-speech (Bulbul). Audio is processed in memory only."""
+import asyncio
 import base64
 import re
 from dataclasses import dataclass
@@ -86,6 +87,15 @@ class SarvamVoice:
             raise VoiceError(f"Voice service error ({r.status_code}).", 502)
         return r
 
+    async def _stt(self, files: dict, data: dict) -> httpx.Response:
+        """One retry, only when no connection was made: a request that was sent may already have been billed."""
+        try:
+            return await self._post("/speech-to-text", files=files, data=data)
+        except VoiceError as e:
+            if not isinstance(e.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                raise
+            return await self._post("/speech-to-text", files=files, data=data)
+
     async def transcribe(self, audio: bytes, content_type: str, language: str) -> Transcript:
         if not audio:
             raise VoiceError("I did not hear anything. Please try again.", 400)
@@ -102,7 +112,11 @@ class SarvamVoice:
             data.update(language_code=language, mode="transcribe")
         else:
             data.update(mode="codemix")
-        r = await self._post("/speech-to-text", files={"file": (f"speech.{ext}", audio, ctype)}, data=data)
+        try:
+            r = await asyncio.wait_for(self._stt({"file": (f"speech.{ext}", audio, ctype)}, data),
+                                       timeout=self.s.stt_timeout_s)
+        except TimeoutError as e:
+            raise VoiceError("The voice service took too long. Please try again.", 504) from e
         body = r.json()
         text = str(body.get("transcript") or "").strip()
         if not text:

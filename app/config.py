@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     sarvam_speaker_en: str = "simran_en_customer"
     sarvam_speaker_hi: str = ""
     tts_pace: float = 1.0
+    # Total time allowed for speech-to-text, including one retry if the connection could not be made.
+    stt_timeout_s: float = 12.0
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"

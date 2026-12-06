@@ -1,5 +1,13 @@
 # Status (29 Nov 2026) — controlled private beta on a development Mac
 
+## Emergency-path fixes (6 Dec 2026, branch `fix/emergency-path`, not deployed)
+- Red-flag matching: more wordings and spellings; negation must sit next to the phrase ("na" no longer negates).
+- Typed emergencies pass the rate limit, question cap and queue; a failed save or voice error no longer hides a reply.
+- AI, voice, limit and busy errors add "if this is urgent, call <number>"; map outages no longer crash.
+- Importing the app no longer opens a database, so tests do not touch `data/`.
+- 166 automated tests pass; ruff clean. No live provider, browser or phone testing; pip-audit not re-run.
+- **Open:** clinical and native-speaker review of phrases and wording; remaining items in BETA_ROADMAP.md.
+
 ## Owner setup and pre-release checks (latest)
 - Backup/restore drill on an isolated copy with a throwaway key: backup, destroy, restore, fresh server process;
   same browser and recovery code recovered their conversation. Live backup key not generated (owner action).
