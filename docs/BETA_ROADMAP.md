@@ -8,8 +8,11 @@ Written 6 Dec 2026 against commit `f70244a`. Evidence and line numbers describe 
 |---|---|---|
 | T-1 | Done | none |
 | E-1 | Code and draft phrase corpus done | **Not accepted:** clinician and native-speaker review; spoken phrases through real STT |
-| E-2 | Done for typed turns and failed saves | Speech stays behind limits (E-3 shows buttons). A new chat still creates a session, with its own limit and greeting audio, before the first turn (E-5) |
-| E-6 | Done | Telugu and Hindi wording review; the browser shows the guidance only as a 5-second toast (E-3) |
+| E-2 | Done for typed turns and failed saves | Speech stays behind limits (E-3 shows buttons). A new chat still creates a session, with its own limit, before the first turn |
+| E-3 | Done; checked by hand in one desktop browser | Real phones (T-4) and automated browser tests (T-3). Strip text is English only |
+| E-4 | Done except pre-rendered audio | Clips need the paid TTS calls (D-6) and a listening check; until then voice is fetched after the card |
+| E-5 | Done | A cached greeting was not added |
+| E-6 | Done | Telugu and Hindi wording review |
 | All other items | Not started | |
 Short version: [BETA_SUMMARY.md](BETA_SUMMARY.md).
 

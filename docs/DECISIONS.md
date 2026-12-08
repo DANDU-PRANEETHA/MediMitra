@@ -42,3 +42,8 @@
     with the call card only: nothing saved, no hospital search, no voice. Consent and ownership are still required.
 24. **A negation only counts next to the phrase, within the same clause**; when unsure the rules escalate.
 25. **Speech-to-text has a 12 s budget** (`STT_TIMEOUT_S`) with one retry only if no connection was made.
+26. **The emergency reply is sent before anything optional** (6 Dec 2026). Voice (`/api/tts`) and hospitals
+    (`/api/doctors`) are fetched by the page afterwards and only added below the card.
+27. **A request with no answer warns at 12 s and ends at 60 s**; a tap can cancel only after the warning, so an
+    accidental double tap does not. Nothing is resent automatically.
+28. **The page and scripts are served `Cache-Control: no-cache`**, so the browser revalidates them on each load.

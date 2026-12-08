@@ -131,6 +131,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
         if path == "/" or path.startswith("/static"):
+            # Revalidate every time: a cached older script would not match what the server now expects of the page.
+            resp.headers["Cache-Control"] = "no-cache"
             resp.headers["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' data:; media-src 'self' data: blob:; "
                 "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
@@ -314,6 +316,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- conversations ----------
     class SessionIn(BaseModel):
         language: str = "auto"
+        speak: bool = True  # False when a question is already waiting: no greeting audio to make or wait for
 
     @app.post("/api/session")
     async def new_session(body: SessionIn, s: Services = Depends(svc), dev: str = Depends(consented),
@@ -322,7 +325,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sid = s.store.create(lang, dev)
         greeting = GREETING[lang]
         s.store.add(sid, "assistant", greeting, "greeting")
-        audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None)
+        audio, problem = None, None
+        if body.speak:
+            audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None)
         return {"session_id": sid, "language": lang, "greeting": greeting,
                 "audio_b64": audio, "audio_mime": "audio/mpeg", "voice_problem": problem}
 
@@ -412,7 +417,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _turn(s: Services, session_id: str, language: str, text: str | None, lat: float | None,
                     lng: float | None, place: str | None, radius_km: int, audio: UploadFile | None,
                     country: str = "", extras: bool = True) -> dict[str, Any]:
-        """`extras=False` (only for an over-limit emergency): no saving, hospital search or voice."""
+        """`extras=False` (only for an over-limit emergency): no saving, and no offer of hospital search or voice."""
         lang = language if language in LANGS else "auto"
         region = get_region(country)
 
@@ -478,16 +483,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 doctors["note"] = (LISTINGS_NOTE + " " + (doctors.get("note") or "")).strip()
             return doctors
 
-        # 2. Safety: the emergency reply works without any AI service.
+        # 2. Safety: the emergency reply works without any AI service and is sent at once. The page fetches the voice
+        # (/api/tts) and nearby hospitals (/api/doctors) afterwards, so neither can delay or hide the numbers.
         if flag:
             reply = flag.message(reply_lang, region)
             emergency = {"reasons": flag.reasons, "crisis": flag.crisis, "region": region.code,
-                         "numbers": region.crisis_buttons() if flag.crisis else region.emergency_buttons()}
-            if extras and not flag.crisis and (lat is not None or place):
-                try:
-                    await find_doctors({"specialty": "hospital emergency", "radius_km": 20})
-                except Exception:  # never let a lookup failure hide the emergency message
-                    doctors = None
+                         "numbers": region.crisis_buttons() if flag.crisis else region.emergency_buttons(),
+                         "speak": extras and s.settings.voice_ready,
+                         "find_hospitals": bool(extras and not flag.crisis and (lat is not None or place))}
             save("assistant", reply, "emergency")
         elif not s.settings.ai_ready:
             reply = NOT_READY.get(reply_lang, NOT_READY["en-IN"])
@@ -507,7 +510,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # 4. Speak: text-to-speech in the language actually written.
         speak_lang = detect_language(reply, reply_lang)
-        audio_out, problem = (await tts(s, reply, speak_lang)) if extras else (None, "Voice is unavailable right now.")
+        if emergency:
+            audio_out, problem = None, None if emergency["speak"] else "Voice is unavailable right now."
+        else:
+            audio_out, problem = await tts(s, reply, speak_lang)
         return {"transcript": user_text, "heard_language": heard_lang, "reply": reply,
                 "reply_language": speak_lang, "audio_b64": audio_out, "voice_problem": problem,
                 "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors}

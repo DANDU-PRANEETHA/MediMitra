@@ -2,9 +2,10 @@
 
 Full plan: [BETA_ROADMAP.md](BETA_ROADMAP.md).
 
-**Update, 6 Dec 2026:** the first two rows of the table below (missed phrases, limits before the safety check) are
-fixed on branch `fix/emergency-path` and pass offline tests. The phrase list still needs clinical and native-speaker
-review. The other rows are open, and the verdict stands.
+**Update, 6 Dec 2026:** the first four rows of the table below (missed phrases, limits before the safety check, no
+timeout, delayed emergency card) are fixed on branch `fix/emergency-path`, with offline tests and a hand check in a
+desktop browser. Real phones are untested, and the phrase list still needs clinical and native-speaker review. The
+other rows are open, and the verdict stands.
 
 ## Verdict
 **Not ready for a beta with real health questions.** The foundations (deterministic safety step, anonymous identity,

@@ -5,8 +5,19 @@
 - Typed emergencies pass the rate limit, question cap and queue; a failed save or voice error no longer hides a reply.
 - AI, voice, limit and busy errors add "if this is urgent, call <number>"; map outages no longer crash.
 - Importing the app no longer opens a database, so tests do not touch `data/`.
-- 166 automated tests pass; ruff clean. No live provider, browser or phone testing; pip-audit not re-run.
-- **Open:** clinical and native-speaker review of phrases and wording; remaining items in BETA_ROADMAP.md.
+- The emergency card is sent as soon as the rules flag; the page then fetches the voice and nearby hospitals.
+- A slow (12 s) or failed request shows a call strip for the person's country; a tap on the circle cancels a slow one,
+  and 60 s ends it. A typed question skips the greeting audio. A typed emergency is answered even while an earlier
+  question is still pending.
+- The page and scripts are now revalidated on every load, so a cached old script cannot meet the new server.
+- 172 automated tests pass; ruff clean. The page was checked by hand in one desktop browser (and a phone-sized
+  window) with fake providers. No live provider, microphone or phone testing; no automated browser tests; pip-audit
+  not re-run.
+- **Limits:** after a cancel or time-out the server finishes the abandoned question (it may appear in history, and the
+  next non-emergency question can be told to wait). Spoken emergencies still wait for speech-to-text. Emergency voice
+  counts against the voice rate limit; over it, text only. If the page itself cannot load, there is no strip.
+- **Open:** clinical and native-speaker review of phrases and wording (including the new strip); emergency audio
+  clips; remaining items in BETA_ROADMAP.md.
 
 ## Owner setup and pre-release checks (latest)
 - Backup/restore drill on an isolated copy with a throwaway key: backup, destroy, restore, fresh server process;
