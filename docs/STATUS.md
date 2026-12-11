@@ -25,6 +25,13 @@
 - Fonts (11 Dec 2026): Plus Jakarta Sans and Noto Sans Telugu are served from `app/static/fonts/` (about 170 KB,
   SIL OFL 1.1, source and checksums in its README). A visit no longer contacts Google, and the security policy no
   longer allows Google font hosts. Hindi (Devanagari) is not bundled and uses the device font, as before.
+- Redesign (11 Dec 2026, CSS and markup only, no new libraries or video): teal palette (contrast checked: white on teal
+  5.5:1, accent text 7.6:1) with red kept for emergencies, calls and errors; orb with a liquid outline, a Siri-style
+  edge light that follows the voice level, voice bars and a live status dot; frosted-glass cards and dock; place rows
+  with rating chips. Emergency state turns the edge and orb red and stays steady.
+- Interaction pass (11 Dec 2026): staged page entrance, dialogs scale in over a blurred page, the drawer slides in,
+  toasts rise, fetching cards shimmer, the orb leans toward the pointer on desktop, a short vibration marks listening
+  and emergencies on phones, header shadow appears on scroll, every control now has a 40 px touch area.
 - **Open:** reduce-motion behaviour was not emulated in the browser (only the CSS was read); clinical and
   native-speaker review of phrases and wording (including the new strip); emergency audio
   clips; remaining items in BETA_ROADMAP.md.
@@ -123,3 +130,4 @@
   another browser/device, a hostname change or a 400-day absence loses access unless a recovery code was saved.
 - Backups and file-system snapshots may hold deleted data until they expire; no forensic deletion is claimed.
 - Rate limits are in memory, per server process.
+- Voice choice (11 Dec 2026): Telugu default is Pooja (conversation style); header Female / Male switch (Tarun, narration style). Tested offline (12 tests) and the header layout at 375 px. Not yet heard in the app with a real Sarvam call from the switch; not committed.

@@ -194,12 +194,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             e = HTTPException(e.status_code, with_guidance(request, e.detail), e.headers)
         return await http_exception_handler(request, e)
 
-    async def tts(s: Services, text: str, lang: str | None = None) -> tuple[str | None, str | None]:
+    def pick_voice(voice: str) -> dict[str, str]:
+        """The voice choice as keyword arguments: only "male" or "female" are accepted, anything else means none."""
+        return {"voice": voice} if voice in ("male", "female") else {}
+
+    async def tts(s: Services, text: str, lang: str | None = None, voice: str = "") -> tuple[str | None, str | None]:
         """Returns (audio_b64, problem). On failure the UI shows the text and says the voice is unavailable."""
         if not s.settings.voice_ready:
             return None, "Voice is not set up on this server."
         try:
-            return base64.b64encode(await s.voice.speak(text, lang)).decode(), None
+            return base64.b64encode(await s.voice.speak(text, lang, **pick_voice(voice))).decode(), None
         except VoiceError as e:
             log.warning("tts failed (%s): %s", lang, e)
             return None, str(e)
@@ -325,6 +329,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     class SessionIn(BaseModel):
         language: str = "auto"
         speak: bool = True  # False when a question is already waiting: no greeting audio to make or wait for
+        voice: str = ""  # "female" or "male"; anything else is ignored
 
     @app.post("/api/session")
     async def new_session(body: SessionIn, s: Services = Depends(svc), dev: str = Depends(consented),
@@ -335,7 +340,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.store.add(sid, "assistant", greeting, "greeting")
         audio, problem = None, None
         if body.speak:
-            audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None)
+            audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None, body.voice)
         return {"session_id": sid, "language": lang, "greeting": greeting,
                 "audio_b64": audio, "audio_mime": "audio/mpeg", "voice_problem": problem}
 
@@ -384,6 +389,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         place: str | None = Form(None, max_length=120),
         radius_km: int = Form(25),
         country: str = Form("", max_length=4),
+        voice: str = Form(""),
         audio: UploadFile | None = File(None),
         s: Services = Depends(svc),
         dev: str = Depends(consented),
@@ -402,7 +408,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # A typed emergency skips the caps and the queue. Over a limit it is still answered, but nothing is saved and no
         # paid service is called. Speech cannot be checked before it is transcribed, so it stays behind the limits.
         if audio is None and check_patient_text((text or "").strip()[:2000]):
-            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, None, country,
+            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, None, country, voice=voice,
                                extras=allowed and not full)
         if not allowed:
             raise HTTPException(429, TOO_MANY)
@@ -417,14 +423,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.busy_devices.discard(dev)
             raise HTTPException(503, "MediMitra is busy right now. Please try again in a moment.") from e
         try:
-            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, audio, country)
+            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, audio, country, voice=voice)
         finally:
             s.busy_devices.discard(dev)
             s.turn_slots.release()
 
     async def _turn(s: Services, session_id: str, language: str, text: str | None, lat: float | None,
                     lng: float | None, place: str | None, radius_km: int, audio: UploadFile | None,
-                    country: str = "", extras: bool = True) -> dict[str, Any]:
+                    country: str = "", extras: bool = True, voice: str = "") -> dict[str, Any]:
         """`extras=False` (only for an over-limit emergency): no saving, and no offer of hospital search or voice."""
         lang = language if language in LANGS else "auto"
         region = get_region(country)
@@ -531,7 +537,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             audio_out, problem = None, None if emergency["speak"] else "Voice is unavailable right now."
         else:
             t = time.perf_counter()
-            audio_out, problem = await tts(s, reply, speak_lang)
+            audio_out, problem = await tts(s, reply, speak_lang, voice)
             tts_ms = since(t)
         timings = {"stt_ms": stt_ms, "llm_ms": llm_ms, "tts_ms": tts_ms, "total_ms": since(started)}
         log.info("turn timing %s", " ".join(f"{k}={v}" for k, v in timings.items()))  # numbers only, never content
@@ -584,11 +590,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     class TtsIn(BaseModel):
         text: str = Field(min_length=1, max_length=600)
+        voice: str = ""
 
     @app.post("/api/tts")
     async def speak(body: TtsIn, s: Services = Depends(svc), _dev: str = Depends(consented),
                     _: None = limit("tts")) -> Response:
-        return Response(await s.voice.speak(body.text), media_type="audio/mpeg")
+        return Response(await s.voice.speak(body.text, **pick_voice(body.voice)), media_type="audio/mpeg")
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

@@ -7,7 +7,7 @@ const DEBUG = new URLSearchParams(location.search).has("debug");
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 const S = {
-  sid: localGet("mm.sid"), lang: localGet("mm.lang") || "auto", live: false, state: "idle",
+  sid: localGet("mm.sid"), lang: localGet("mm.lang") || "auto", voice: localGet("mm.voice") === "male" ? "male" : "female", live: false, state: "idle",
   loc: null, place: localGet("mm.place") || "", country: localGet("mm.country") || "", regions: {}, radius: Number(localGet("mm.radius") || 25),
   ctx: null, stream: null, node: null, source: null, analyser: null, audioEl: null, elSource: null,
   vad: null, level: 0, busy: false, lastFrame: 0, watchdog: null, stopWait: null,
@@ -109,7 +109,9 @@ function swapText(id, text) {
   if (text) { void e.offsetWidth; e.classList.add("fresh"); }
 }
 
+const BUZZ = { listening: 12, speaking: 8, emergency: [60, 40, 60] };
 function setState(st, statusText) {
+  if (st !== S.state && BUZZ[st] && navigator.vibrate && !matchMedia("(prefers-reduced-motion: reduce)").matches) navigator.vibrate(BUZZ[st]);
   S.state = st;
   document.body.dataset.state = st;
   document.body.classList.toggle("live", S.live);
@@ -343,7 +345,7 @@ async function watched(request) {
 async function ensureSession({ speak = true, signal } = {}) {
   if (S.sid) return null;
   const s = await api("/api/session", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ language: S.lang, speak }), signal });
+    body: JSON.stringify({ language: S.lang, speak, voice: S.voice }), signal });
   setSid(s.session_id);
   return s;
 }
@@ -389,7 +391,7 @@ function stopConversation() {
 
 function buildForm(extra) {
   const fd = new FormData();
-  fd.append("session_id", S.sid); fd.append("language", S.lang); fd.append("radius_km", String(S.radius));
+  fd.append("session_id", S.sid); fd.append("language", S.lang); fd.append("voice", S.voice); fd.append("radius_km", String(S.radius));
   fd.append("country", region().code);
   if (S.loc) { fd.append("lat", S.loc.lat); fd.append("lng", S.loc.lng); } else if (S.place) fd.append("place", S.place);
   for (const [k, v] of Object.entries(extra)) fd.append(k, ...v);
@@ -459,7 +461,7 @@ async function speakEmergency(text, turn) {
   let ok = false;
   try {
     const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", signal: abortAfter(15000),
-      headers: { "X-MediMitra": "1", "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      headers: { "X-MediMitra": "1", "Content-Type": "application/json" }, body: JSON.stringify({ text, voice: S.voice }) });
     if (!res.ok) throw new Error("no audio");
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (turn !== S.epoch) return;
@@ -874,12 +876,14 @@ async function openSummary() {
 // ---------- wiring ----------
 document.addEventListener("DOMContentLoaded", async () => {
   $("lang").value = S.lang;
+  $("voice").value = S.voice;
   const regionsReady = loadRegions();
   $("loc-country").addEventListener("change", (e) => { setCountry(e.target.value, "manual"); });
   renderLoc();
   $("orb").addEventListener("click", onOrb);
   $("btn-talk").addEventListener("click", onOrb);
   $("lang").addEventListener("change", (e) => { S.lang = e.target.value; localSet("mm.lang", S.lang); });
+  $("voice").addEventListener("change", (e) => { S.voice = e.target.value === "male" ? "male" : "female"; localSet("mm.voice", S.voice); });
   $("btn-loc").addEventListener("click", openLocation);
   $("loc-gps").addEventListener("click", useGps);
   $("loc-form").addEventListener("submit", saveTown);
@@ -920,6 +924,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     try { await navigator.clipboard.writeText($("summary-body").innerText); toast("Summary copied."); } catch { toast("Copy is not allowed here."); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("drawer").hidden = true; });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  if (matchMedia("(hover: hover)").matches) {
+    const orb = $("orb");
+    document.addEventListener("pointermove", (e) => {
+      if (calm.matches) return;
+      const r = orb.getBoundingClientRect(), dx = (e.clientX - (r.left + r.width / 2)) / innerWidth, dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
+      orb.style.setProperty("--tx", (dx * 14).toFixed(1) + "px"); orb.style.setProperty("--ty", (dy * 14).toFixed(1) + "px");
+    }, { passive: true });
+  }
+  document.querySelector(".stage").addEventListener("scroll", (e) => document.body.classList.toggle("scrolled", e.target.scrollTop > 4), { passive: true });
   setState("idle", S.sid ? "Tap the circle to continue, or open your conversations" : undefined);
   if (DEBUG) $("hint").textContent = "Debug mode: microphone levels show here while listening.";
   const me = await refreshMe();

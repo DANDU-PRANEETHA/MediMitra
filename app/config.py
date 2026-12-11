@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     sarvam_stt_model: str = "saaras:v4"
     sarvam_tts_model: str = "bulbul:v4-flash"
     # Voice per reply language (v4-flash persona ids). Kavitha was chosen by the team.
-    sarvam_speaker_te: str = "kavitha_te_conversation"
+    sarvam_speaker_te: str = "pooja_te_conversation"  # the "female" Telugu voice (default)
+    sarvam_speaker_te_male: str = "tarun_te_narration"  # "male"; Sarvam has no Telugu conversation style for it
     sarvam_speaker_en: str = "simran_en_customer"
     sarvam_speaker_hi: str = ""
     tts_pace: float = 1.0

@@ -135,13 +135,13 @@ class SarvamVoice:
             raise VoiceError("I could not catch that. Please speak again a little closer to the phone.", 422)
         return Transcript(text=text, language=body.get("language_code") or detect_language(text))
 
-    async def speak(self, text: str, language: str | None = None) -> bytes:
+    async def speak(self, text: str, language: str | None = None, voice: str | None = None) -> bytes:
         text = _clean_for_speech(text)[:2400]
         if not text:
             raise VoiceError("Nothing to say.", 400)
         lang = language or detect_language(text)
-        speaker = {"te-IN": self.s.sarvam_speaker_te, "en-IN": self.s.sarvam_speaker_en,
-                   "hi-IN": self.s.sarvam_speaker_hi}.get(lang, "")
+        telugu = self.s.sarvam_speaker_te_male if voice == "male" else self.s.sarvam_speaker_te  # nothing else passes
+        speaker = {"te-IN": telugu, "en-IN": self.s.sarvam_speaker_en, "hi-IN": self.s.sarvam_speaker_hi}.get(lang, "")
         body: dict[str, object] = {"text": text, "language_code": lang, "model": self.s.sarvam_tts_model,
                                    "pace": self.s.tts_pace, "enable_preprocessing": True,
                                    "speech_sample_rate": 24000, "output_audio_codec": "mp3"}

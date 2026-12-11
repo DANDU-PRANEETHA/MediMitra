@@ -52,3 +52,9 @@
     yet say which stage it is in.
 30. **Fonts are bundled, not loaded from Google** (11 Dec 2026): no third party sees a visitor's IP address, the page
     does not wait on one, and the content security policy allows only this server for styles and fonts.
+31. **Teal brand, red only for danger** (11 Dec 2026): a red orb on every answer looked like an alarm and weakened the
+    emergency signal. Palette chosen with the UI/UX skill's healthcare data and checked by contrast ratio. No video.
+32. **Telugu voice: Pooja, conversation style** (11 Dec 2026): chosen by the owner after listening to the four voices Sarvam
+    lists for Telugu on bulbul:v4-flash. The header has a Female / Male choice (saved in the browser, validated on the server: only
+    "female" or "male" are accepted). Male is Tarun (narration style); the two speakers are `SARVAM_SPEAKER_TE` and
+    `SARVAM_SPEAKER_TE_MALE`. It applies to Telugu only. Sarvam has no Telugu Tarun conversation voice (checked against the API's own list).
