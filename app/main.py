@@ -193,7 +193,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def unexpected_err(request: Request, e: Exception) -> JSONResponse:
         log.error("unexpected error on %s: %s", request.url.path, type(e).__name__)  # the type only, never the content
         return JSONResponse({"detail": with_guidance(request, "Something went wrong on our side. Please try again.")},
-                            status_code=500)
+                            status_code=500, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
     @app.exception_handler(HTTPException)
     async def http_err(request: Request, e: HTTPException) -> Response:
@@ -549,11 +549,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     why = "The assistant judged this urgent"
                 elif reply_demands_urgent_action(reply):
                     why = "The answer advises urgent help"
-            earlier = any(x["kind"] == "emergency" for x in rows[:-1][-RECENT_TURNS:])
-            if why or earlier:
-                emergency = {"reasons": [why or "An emergency came up earlier in this conversation"], "crisis": False,
-                             "region": region.code, "numbers": region.emergency_buttons(), "speak": False,
-                             "find_hospitals": bool(extras and why and (lat is not None or place)),
+            prior = rows[:-1]
+            card_at = next((i for i in range(len(prior) - 1, max(len(prior) - RECENT_TURNS, 0) - 1, -1)
+                            if prior[i]["kind"] == "emergency"), None)
+            # A reminder after a crisis stays the gentle crisis card, with the helplines, not a plain emergency card.
+            then = check_patient_text(prior[card_at - 1]["text"]) if card_at else None
+            crisis = bool(then and then.crisis and not why)
+            if why or card_at is not None:
+                emergency = {"reasons": [why or "An emergency came up earlier in this conversation"], "crisis": crisis,
+                             "region": region.code,
+                             "numbers": region.crisis_buttons() if crisis else region.emergency_buttons(),
+                             "speak": False, "find_hospitals": bool(extras and why and (lat is not None or place)),
                              "reminder": not why}
             save("assistant", reply, "emergency" if why else "chat")
 

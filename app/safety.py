@@ -25,14 +25,14 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
         "difficulty breathing", "can't breathe", "cannot breathe", "unable to breathe", "not able to breathe",
         "gasping", "severe breathlessness", "not breathing", "stopped breathing", "no pulse",
         "choking", "choked on", "stuck in his throat",
-        "stuck in her throat", "stuck in my throat", "drowning", "drowned", "pulled out of the water", "blue lips",
+        "stuck in her throat", "stuck in my throat", "pulled out of the water", "blue lips",
         "lips turning blue", "shortness of breath", "breathing problem", "cant breathe",
         "can not breathe", "struggling to breathe",
         "trouble breathing", "hard to breathe", "ఊపిరి తీసుకోలేక", "శ్వాస తీసుకోలేక", "सांस नहीं ले पा",
         "శ్వాస తీసుకోవడం కష్టం", "శ్వాస ఆడటం లేదు", "ఊపిరి ఆడటం లేదు", "oopiri aadadam ledu", "swasa kashtam",
         "सांस लेने में तकलीफ", "सांस नहीं आ", "saans lene mein takleef")),
     ("Loss of consciousness or seizure", (
-        "unconscious", "passed out", "fainted", "unresponsive", "not responding to us", "not responding to me",
+        "unconscious", "fainted", "unresponsive", "not responding to us", "not responding to me",
         "not responding when", "not waking up", "won't wake up", "seizure",
         "convulsion", "having fits", "getting fits", "fits attack",
         "స్పృహ తప్ప", "స్పృహ లేదు", "స్పృహ కోల్పోయ", "అపస్మారక", "spruha ledu", "spruha thappi", "spruha kolpoy",
@@ -257,11 +257,13 @@ GOV_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bcannot be woken\b|\bcan't be woken\b",
         rf"\b{_KIN}\b[^.;!?]{{0,25}}\b(?:will not|won't|wont|does not|doesn't|cannot|can't|not|"
         rf"unable to) (?:wake|waking)\b",
-        rf"\b{_KID}\b[^.;!?]{{0,30}}\b(?:lethargic(?! (?:about|towards|for))|limp|floppy"
+        rf"\b{_KID}\b[^.;!?]{{0,30}}\b(?:lethargic(?! (?:about|towards|for))|(?<!\ba )limp|floppy"
         r"|(?:very|extremely|too) (?:sleepy|drowsy))\b",
         r"\bsunken eyes\b[^.;!?]{0,40}\b(?:drowsy|sleepy|lethargic|limp)\b"),
     "Loss of consciousness or seizure": (
-        r"\bblacked out\b|\bblack(?:ed)? out and\b|\bpassed out\b",
+        r"\bblacked out\b|\bblack(?:ed)? out and\b|\bpassed out\b(?! (?:of"
+        r"|from) (?:\w+ ){0,3}?(?:college|school|university|institute|batch|course|class"
+        r"|engineering)\b)(?! in (?:19|20)\d\d\b)",
         rf"\b{_KIN}\b[^.;!?]{{0,15}}\bcollapsed\b",
         r"\bheat ?stroke\b|\bsun ?stroke\b|\bcollapsed\b[^.;!?]{0,20}\b(?:sun|heat)\b",
         r"\b(?:does not|doesn't|did not|didn't|will not|won't|not) (?:respond|reply|answer|react)\w*\b[^.;!?]{0,30}"
@@ -273,7 +275,8 @@ GOV_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b(?:tried to|trying to|attempted to) hang (?:himself|herself|themselves)\b|\bhung (?:himself|herself)\b"
         r"|\bhanged (?:himself|herself)\b|\bhanging (?:himself|herself)\b",),
     "Severe breathing difficulty": (
-        r"\bnearly drowned\b|\bnear drowning\b|\balmost drowned\b|\bdrown(?:ed|ing)\b",
+        r"\bnearly drowned\b|\bnear drowning\b|\balmost drowned\b|\bdrown(?:ed|ing)\b(?! in "
+        r"(?!(?:the |a )?(?:pond|river|well|lake|water|canal|sea|pool|tank|bucket)\b))",
         r"\bpulled (?:\w+ ){1,2}out of (?:the )?(?:pond|river|well|lake|water|canal|sea)\b",
         r"\bstridor\b|\b(?:loud|noisy|whistling|crowing) (?:sound|noise)\b[^.;!?]{0,30}\bbreath\w*",
         rf"\b{_KID}\b[^.;!?]{{0,30}}\bbreathing (?:very |too |so )?fast\b(?![^.;!?]{{0,30}}\bafter\b)",
@@ -284,7 +287,8 @@ GOV_PATTERNS: dict[str, tuple[str, ...]] = {
     "Possible poisoning or overdose": (
         r"\bscorpion\b[^.;!?]{0,20}\b(?:stung|sting\w*|bit|bite\w*)\b|\b(?:stung|bitten|bit) by (?:a )?scorpion\b",),
     "Severe bleeding": (
-        r"\bnose\b[^.;!?]{0,30}\b(?:will not|won't|wont|cannot|can't|not) stop\b",
+        r"\bnose\b[^.;!?]{0,30}\b(?:will not|won't|wont|cannot|can't|not) stop\b"
+        r"(?! (?:running|dripping|runny|sneezing|itching|watering))",
         r"\b(?:very|extremely|severely) pale\b[^.;!?]{0,60}\b(?:out of breath|breathless|breathing|"
         r"swollen|weak|limp|cold)\b",
         r"రక్తం కక్క|రక్తపు వాంతి|రక్తం వాంతి|खून की उल्टी|खून उगल"),
@@ -294,12 +298,16 @@ GOV_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b(?:boiling|scalding) (?:water|oil|milk|tea)\b[^.;!?]{0,30}\b(?:spill\w*|fell|poured|splash\w*)\b",
         r"\bspill\w*\b[^.;!?]{0,20}\b(?:boiling|scalding) (?:water|oil|milk)\b"),
     "Serious injury or assault": (
-        r"\bstabbed\b|\bstab wound\b|\bgunshot\b|\bshot in the\b",
+        r"\bstabbed\b|\bstab wound\b|\bgunshot\b|(?<!\bflu )(?<!\bvaccine )(?<!\binjection )"
+        r"(?<!\btetanus )(?<!\bbooster )\bshot in the (?:chest|head|stomach|back|neck|abdomen|face"
+        r"|leg|thigh|belly|heart)\b",
         r"\bno pulse\b(?! ?ox)|\bwithout (?:a )?pulse\b(?! ?ox)",
         r"\bbone\b[^.;!?]{0,25}\b(?:sticking out|visible|showing|exposed|protruding|poking)\b|\b(?:open|"
         r"compound) fracture\b",
         r"\bchest\b[^.;!?]{0,25}\b(?:moves|moving) (?:strangely|oddly|abnormally|wrongly)\b",
-        r"\b(?:cannot|can't|unable to) (?:move|feel) (?:his|her|my|the) (?:neck|legs?|arms?)\b"
+        r"\b(?:cannot|can't|unable to) (?:move|feel) (?:his|her|my|the) (?:legs?|arms?)\b"
+        r"|\b(?:fell|fall|accident|hit|crash\w*)\b[^.;!?]{0,40}\b(?:cannot|can't|unable to) (?:move"
+        r"|feel) (?:his|her|my|the) neck\b"
         r"|\bneck\b[^.;!?]{0,25}\b(?:broken|fracture\w*)\b|\bbroken neck\b|"
         r"\bspine\b[^.;!?]{0,20}\b(?:injur\w*|broken)\b",
         r"\b(?:had|met with|in|got into|was in) (?:a |an )?(?:\w+ )?"
@@ -449,7 +457,8 @@ _NOW = re.compile(
 _CONDITIONAL = re.compile(
     r"\bif\b|\bunless\b|\bin case\b|\bwhen\b|\bwhenever\b|\bshould (?:you|it|they|he|she|there)\b|\bsuch as\b"
     r"|\bsigns? (?:like|include)\b|\bmay\b|\bmight\b|\bcould\b|\bno need\b|\bdo not\b|\bdon't\b|\bnever\b"
-    r"|ఒకవేళ|ఉంటే|వస్తే|గనుక|లేకపోతే|అవసరం లేదు|నక్కర్లేదు|వద్దు|अगर|यदि|जब|वरना|ज़रूरत नहीं|जरूरत नहीं|नहीं|मत")
+    r"|ఒకవేళ|ఉంటే|వస్తే|గనుక|లేకపోతే|అవసరం లేదు|నక్కర్లేదు|వద్దు|వెళ్ళకండి|వెళ్లకండి|వెళ్ళొద్దు"
+    r"|పరుగెత్తకండి|కంగారు|హడావిడి|अगर|यदि|जब|वरना|ज़रूरत नहीं|जरूरत नहीं|नहीं|मत")
 
 
 def reply_demands_urgent_action(text: str) -> bool:

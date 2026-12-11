@@ -75,6 +75,7 @@ def test_answer_that_orders_immediate_action_adds_the_card(answer):
     "ఒకవేళ ఊపిరి ఆడకపోతే వెంటనే ఆసుపత్రికి వెళ్ళండి.",
     "अगर सांस फूले तो तुरंत अस्पताल जाइए।",
     "Hospitals are open now. Rest well.",
+    "ఆసుపత్రికి వెంటనే వెళ్ళకండి, విశ్రాంతి తీసుకోండి.",
 ])
 def test_conditional_or_ordinary_answers_do_not_raise_it(answer):
     assert not reply_demands_urgent_action(answer)
@@ -119,3 +120,35 @@ def test_switch_turns_off_the_model_and_answer_layers_only(tmp_path):
     sid = client.post("/api/session", json={"language": "en-IN"}).json()["session_id"]
     assert turn(client, sid).json()["emergency"] is None
     assert turn(client, sid, "I have severe chest pain").json()["emergency"]  # the phrase list is always on
+
+
+def test_a_reminder_after_a_crisis_keeps_the_gentle_crisis_card(tmp_path):
+    services, client, sid = setup(tmp_path)
+    model_says(services, "I am here with you.")
+    first = turn(client, sid, "I want to end my life").json()
+    later = turn(client, sid, "I do not know what to say").json()["emergency"]
+    assert first["emergency"]["crisis"] and later and later["reminder"] and later["crisis"]
+    assert later["numbers"] == first["emergency"]["numbers"]
+
+
+def test_an_unexpected_error_response_carries_the_security_headers(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from .conftest import HDR
+    services, client, sid = setup(tmp_path)
+    services.agent.reply = __import__("tests.test_provider_failures", fromlist=["failing"]).failing(RuntimeError("x"))
+    quiet = TestClient(client.app, headers=HDR, raise_server_exceptions=False)
+    quiet.cookies.update(client.cookies)
+    form = {"session_id": sid, "language": "en-IN", "text": "I have a cough", "country": "IN"}
+    r = quiet.post("/api/turn", data=form)
+    assert r.status_code == 500 and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_a_level_line_with_no_answer_still_gives_a_safe_emergency_line():
+    import asyncio
+
+    from .test_agent import HIST, agent, fake_client, text_resp
+    client, _ = fake_client([text_resp("LEVEL: emergency")])
+    ans = asyncio.run(agent(client).reply(HIST, "", None))
+    assert ans.level == "emergency" and "emergency" in ans.text.lower()

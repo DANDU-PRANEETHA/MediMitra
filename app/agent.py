@@ -223,6 +223,8 @@ class HealthAgent:
             calls = resp.function_calls or []
             if not calls:
                 level, text = split_level((resp.text or "").strip())
+                if not text and level == "emergency":  # the card still shows; the person must not get an error instead
+                    text = "This may be an emergency. Please call your local emergency number now."
                 if not text:
                     raise AgentError("The AI returned an empty answer. Please ask again.", 502)
                 return AgentReply(text=text, tool_results=tool_results, level=level)

@@ -18,6 +18,19 @@ LOOKALIKES = [
     "I take a stroke prevention tablet", "he was shot at in a video game", "my daughter is lethargic about school",
     "the farmer collapsed the old shed", "temperature in Guntur is 41 today", "my 2 weeks old puppy is sleepy",
     "I will go to the hospital tomorrow for a checkup", "I was stung by a bee",
+    # found in the code review of this branch: ordinary wordings that look like a danger sign
+    "I am drowning in work and feel stressed", "he is drowning in debt", "I passed out of engineering college in 2019",
+    "I passed out from college in 2018 and work in Guntur", "I got a flu shot in the arm and it is sore",
+    "my baby had a vaccine shot in the thigh and is fussy", "my nose will not stop running",
+    "my son has a limp after football",
+    "I cannot move my neck properly after sleeping wrong",
+]
+
+STILL_CAUGHT = [
+    "my brother was drowning in the pond", "he passed out in the bathroom",
+    "he was shot in the chest",
+    "my baby is limp and not responding", "he fell off the roof and cannot move his neck",
+    "her nose will not stop bleeding",
 ]
 
 
@@ -29,3 +42,8 @@ def test_government_danger_sign_is_caught(lang, src, text):
 @pytest.mark.parametrize("text", ORDINARY + LOOKALIKES)
 def test_ordinary_sentence_is_not_alarmed(text):
     assert check_patient_text(text) is None, text
+
+
+@pytest.mark.parametrize("text", STILL_CAUGHT)
+def test_tightening_did_not_lose_the_real_danger(text):
+    assert check_patient_text(text), text
