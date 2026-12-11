@@ -114,3 +114,28 @@ The corpus is smaller than this plan first promised (100+ per language); Telugu 
 example a short model-based triage flag on every turn that can raise the same emergency card (it may only add alarms, never remove
 one), and keep the phrase list as the guaranteed floor that works with no provider. Questions to settle: which model and its
 latency and cost, what text may leave the phone, how false alarms are handled, and how a clinician reviews both layers.
+
+## 7. Step 2b result (11 Dec 2026, built after the owner's go-ahead) [Measured offline only]
+Built the add-only second layer (decision 33): the model's urgency line, a check of the answer, and a card that stays for about
+three exchanges. Tests: `tests/test_second_layer.py` (22 cases, fake model); suite 260 passed.
+- **Not measured:** whether the real Gemini follows the `LEVEL:` instruction every time, and how often it raises false alarms.
+  If it omits the line the layer simply does nothing (the floor is unchanged). Measuring needs paid calls: owner's approval, cost first.
+- **Known limits:** the answer check reads English, Telugu and Hindi phrases only; romanised Telugu is not read there (the model is
+  told to answer in Telugu script). A reminder card makes the page stop listening each time (the person taps to continue).
+- **Still open:** government-sourced rules (needs downloads, approval), the four-question emergency mode, clinician review.
+
+## 8. Step 2c result: rules from government danger signs (11 Dec 2026) [Measured]
+Sources (public PDFs, downloaded after the owner's approval, kept outside the repo; only the sign lists are reused here):
+NHSRC "Operational Guidelines for Management of Common Emergencies, Burns and Trauma at Primary Care Level", Annexure 4 triage
+form RED list (printed p.51) and GREEN list (p.53); MoHFW/NHM "F-IMNCI Chart Booklet 2023", Chart 2.1 emergency and priority
+signs (p.9). Not downloaded: ASHA and CHO modules and the ICMR newborn triage (servers did not answer a header request).
+- I turned each listed sign into everyday sentences (`tests/safety_gov.py`: 46 English, 8 Telugu, 7 Hindi) before changing any rule.
+- **First untouched run: 26 of 61 caught (43%)**, 0 false alarms on 14 ordinary sentences. Misses were whole groups: confusion,
+  hanging, drowning, heat stroke, scorpion, nose bleeding, burns of the face, stab wounds, exposed bone, neck injury, sexual
+  assault, stridor, unresponsive, shock, child dehydration, "will not wake up", "cannot feed".
+- After adding wordings (`GOV_PATTERNS` in `app/safety.py`, three new reasons): 61 of 61, now development data. 21 look-alike
+  ordinary sentences are held unalarmed (`tests/test_safety_gov.py`, suite 356 passed).
+- **Known false alarms left:** "I saw a road accident and he is injured" style mentions of injury; "no pulse oximeter at home"
+  and a "what is snake bite first aid" question already alarmed before this step (not changed).
+- **Not covered:** the documents' vital-sign thresholds (pulse, BP, SpO2) are not in speech; maternal and newborn lists (ICMR) not
+  read; Telugu and Hindi are 8 and 7 sentences only. A clinician must review every wording before it is called safe.

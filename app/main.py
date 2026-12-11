@@ -24,7 +24,7 @@ from app.languages import UI_CODES, table as language_table
 from app.limits import RateLimiter
 from app.readiness import blockers, production_ready
 from app.regions import LISTINGS_NOTE, all_regions, get_region
-from app.safety import check_patient_text, urgent_line
+from app.safety import check_patient_text, reply_demands_urgent_action, urgent_line
 from app.store import Store
 from app.voice import SarvamVoice, VoiceError, detect_language, wav_seconds
 
@@ -72,6 +72,7 @@ def with_guidance(request: Request, detail: str) -> str:
 
 MAP_DOWN = "The map service could not be reached. Try again shortly."
 MAP_ERRORS = (httpx.HTTPError, ValueError, KeyError)
+RECENT_TURNS = 6  # an emergency card stays for about three more exchanges
 
 
 class Services:
@@ -528,8 +529,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             save("assistant", reply, "notice")
         else:
             # 3. Think: Gemini with the doctor-finder tool.
-            history = [{"role": t["role"], "text": t["text"]} for t in s.store.history(session_id)
-                       if t["kind"] in ("chat", "greeting", "emergency")]
+            rows = [t for t in s.store.history(session_id) if t["kind"] in ("chat", "greeting", "emergency")]
+            history = [{"role": t["role"], "text": t["text"]} for t in rows]
             # No coordinates in the prompt: the search reads them from the request, so the model never needs them.
             loc = (f"Person's location is known; search radius {radius_km} km."
                    if lat is not None and lng is not None else
@@ -540,11 +541,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ans = await s.agent.reply(history, note, find_doctors)
             llm_ms = since(t)
             reply = ans.text
-            save("assistant", reply)
+            # Second layer: the model's own level, or an unconditional order in its answer, may ADD the card; and a card
+            # shown in the last few messages stays. Nothing here can remove or soften the phrase-list check above.
+            why = ""
+            if s.settings.safety_second_layer:
+                if ans.level == "emergency":
+                    why = "The assistant judged this urgent"
+                elif reply_demands_urgent_action(reply):
+                    why = "The answer advises urgent help"
+            earlier = any(x["kind"] == "emergency" for x in rows[:-1][-RECENT_TURNS:])
+            if why or earlier:
+                emergency = {"reasons": [why or "An emergency came up earlier in this conversation"], "crisis": False,
+                             "region": region.code, "numbers": region.emergency_buttons(), "speak": False,
+                             "find_hospitals": bool(extras and why and (lat is not None or place)),
+                             "reminder": not why}
+            save("assistant", reply, "emergency" if why else "chat")
 
         # 4. Speak: text-to-speech in the language actually written.
         speak_lang = detect_language(reply, reply_lang)
-        if emergency:
+        if flag:
             audio_out, problem = None, None if emergency["speak"] else "Voice is unavailable right now."
         else:
             t = time.perf_counter()

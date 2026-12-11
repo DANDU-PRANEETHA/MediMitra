@@ -58,3 +58,11 @@
     lists for Telugu on bulbul:v4-flash. The header has a Female / Male choice (saved in the browser, validated on the server: only
     "female" or "male" are accepted). Male is Tarun (narration style); the two speakers are `SARVAM_SPEAKER_TE` and
     `SARVAM_SPEAKER_TE_MALE`. It applies to Telugu only. Sarvam has no Telugu Tarun conversation voice (checked against the API's own list).
+33. **Second safety layer, add-only** (11 Dec 2026): the phrase list on the person's words stays first and works with no provider.
+    After the model answers, three things can add the emergency card, and none can remove or soften it: (a) the model starts its
+    answer with `LEVEL: emergency|urgent|routine` (removed before the person hears it; only `emergency` raises the card);
+    (b) an unconditional sentence in the answer that orders going to hospital or calling for help right now; (c) a card shown in
+    the last six history entries (about three exchanges) is shown again as a reminder. Conditional advice ("if you cannot
+    breathe, call 112") never alarms. `SAFETY_SECOND_LAYER=false` turns (a) and (b) off; (c) and the phrase list stay on.
+    Why: a measured 23% catch rate of the phrase list on unseen sentences. No new vendor and no new text leaves the server.
+    Not yet measured against the real model (needs paid calls); not clinically reviewed.

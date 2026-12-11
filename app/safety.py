@@ -60,6 +60,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
         "electric shock", "electrocuted")),
     ("Very low blood sugar", ("hypoglycemia", "hypoglycaemia")),
     ("Head injury", ()),
+    ("Serious injury or assault", ()),
+    ("Confusion or very drowsy", ()),
+    ("Signs of shock or dehydration", ()),
     ("Self-harm or crisis", (
         "kill myself", "end my life", "suicide", "self harm", "want to die", "want to end it all", "wanna end it all",
         "ending everything", "end everything",
@@ -239,6 +242,88 @@ MORE_PATTERNS: dict[str, tuple[str, ...]] = {
 for _reason, _more in MORE_PATTERNS.items():
     PATTERNS[_reason] = PATTERNS.get(_reason, ()) + _more
 
+# Wordings from the danger signs of two Indian government documents (audit step 2c; tests/safety_gov.py lists each
+# source item). NHSRC Operational Guidelines for Emergencies, Burns and Trauma at Primary Care Level, Annexure 4 RED
+# list (p.51); F-IMNCI Chart Booklet 2023, Chart 2.1 emergency and priority signs (p.9). Not clinician reviewed.
+_KIN = (r"(?:he|she|baby|child|infant|toddler|son|daughter|father|mother|dad|mom|husband|wife|grandmother|"
+        r"grandfather|uncle|aunt|brother|sister)")
+_KID = r"(?:baby|child|infant|toddler|son|daughter|kid)"
+GOV_PATTERNS: dict[str, tuple[str, ...]] = {
+    "Confusion or very drowsy": (
+        rf"\b{_KIN}\b[^.;!?]{{0,30}}\b(?:confused|disoriented|delirious|not making sense|talking nonsense|"
+        rf"talking rubbish|incoherent)\b",
+        r"\b(?:does not|doesn't|did not|didn't|cannot|can't) recogni[sz]e (?:us|anyone|me|anybody)\b",
+        r"\bcannot stay awake\b|\bcan't stay awake\b|\bhard to wake\b|\bdifficult to wake\b|"
+        r"\bcannot be woken\b|\bcan't be woken\b",
+        rf"\b{_KIN}\b[^.;!?]{{0,25}}\b(?:will not|won't|wont|does not|doesn't|cannot|can't|not|"
+        rf"unable to) (?:wake|waking)\b",
+        rf"\b{_KID}\b[^.;!?]{{0,30}}\b(?:lethargic(?! (?:about|towards|for))|limp|floppy"
+        r"|(?:very|extremely|too) (?:sleepy|drowsy))\b",
+        r"\bsunken eyes\b[^.;!?]{0,40}\b(?:drowsy|sleepy|lethargic|limp)\b"),
+    "Loss of consciousness or seizure": (
+        r"\bblacked out\b|\bblack(?:ed)? out and\b|\bpassed out\b",
+        rf"\b{_KIN}\b[^.;!?]{{0,15}}\bcollapsed\b",
+        r"\bheat ?stroke\b|\bsun ?stroke\b|\bcollapsed\b[^.;!?]{0,20}\b(?:sun|heat)\b",
+        r"\b(?:does not|doesn't|did not|didn't|will not|won't|not) (?:respond|reply|answer|react)\w*\b[^.;!?]{0,30}"
+        r"\b(?:shake|shaking|shook|call\w*|touch\w*|pinch\w*|voice|name)\b",
+        r"\b(?:shake|shook|shaking)\b[^.;!?]{0,25}\b(?:no response|not respond\w*|does not|doesn't|won't)\b",
+        r"పిలిచినా పలకడం లేదు|పిలిచినా పలకట్లేదు|కళ్ళు తెరవడం లేదు|కళ్ళు తెరవట్లేదు",
+        r"बुलाने पर[^.;!?]{0,20}(?:नहीं|कुछ नहीं)|जवाब नहीं दे रहे|आँखें नहीं खोल|आंखें नहीं खोल"),
+    "Self-harm or crisis": (
+        r"\b(?:tried to|trying to|attempted to) hang (?:himself|herself|themselves)\b|\bhung (?:himself|herself)\b"
+        r"|\bhanged (?:himself|herself)\b|\bhanging (?:himself|herself)\b",),
+    "Severe breathing difficulty": (
+        r"\bnearly drowned\b|\bnear drowning\b|\balmost drowned\b|\bdrown(?:ed|ing)\b",
+        r"\bpulled (?:\w+ ){1,2}out of (?:the )?(?:pond|river|well|lake|water|canal|sea)\b",
+        r"\bstridor\b|\b(?:loud|noisy|whistling|crowing) (?:sound|noise)\b[^.;!?]{0,30}\bbreath\w*",
+        rf"\b{_KID}\b[^.;!?]{{0,30}}\bbreathing (?:very |too |so )?fast\b(?![^.;!?]{{0,30}}\bafter\b)",
+        r"\b(?:ribs|chest)\b[^.;!?]{0,20}\b(?:pulling in|sucking in|indrawing|going in)\b|\bchest indrawing\b",
+        r"\binhal\w+ (?:a lot of |too much )?smoke\b|\bsmoke inhalation\b|\bhouse fire\b",
+        r"\blips\b[^.;!?]{0,25}\b(?:blue|bluish|purple)\b|\b(?:blue|bluish) lips\b|\btongue\b[^.;!?]{0,15}\bblue\b",
+        r"పెదవులు నీలం|పెదాలు నీలం|होंठ नीले|होंठ नीला|होंठ नीली"),
+    "Possible poisoning or overdose": (
+        r"\bscorpion\b[^.;!?]{0,20}\b(?:stung|sting\w*|bit|bite\w*)\b|\b(?:stung|bitten|bit) by (?:a )?scorpion\b",),
+    "Severe bleeding": (
+        r"\bnose\b[^.;!?]{0,30}\b(?:will not|won't|wont|cannot|can't|not) stop\b",
+        r"\b(?:very|extremely|severely) pale\b[^.;!?]{0,60}\b(?:out of breath|breathless|breathing|"
+        r"swollen|weak|limp|cold)\b",
+        r"రక్తం కక్క|రక్తపు వాంతి|రక్తం వాంతి|खून की उल्टी|खून उगल"),
+    "Severe burn or electric shock": (
+        r"\b(?:badly|severely) (?:burn\w*|scald\w*)\b|\bburn\w*\b[^.;!?]{0,25}\b(?:face|eyes?|genitals|"
+        r"private parts)\b",
+        r"\b(?:boiling|scalding) (?:water|oil|milk|tea)\b[^.;!?]{0,30}\b(?:spill\w*|fell|poured|splash\w*)\b",
+        r"\bspill\w*\b[^.;!?]{0,20}\b(?:boiling|scalding) (?:water|oil|milk)\b"),
+    "Serious injury or assault": (
+        r"\bstabbed\b|\bstab wound\b|\bgunshot\b|\bshot in the\b",
+        r"\bno pulse\b(?! ?ox)|\bwithout (?:a )?pulse\b(?! ?ox)",
+        r"\bbone\b[^.;!?]{0,25}\b(?:sticking out|visible|showing|exposed|protruding|poking)\b|\b(?:open|"
+        r"compound) fracture\b",
+        r"\bchest\b[^.;!?]{0,25}\b(?:moves|moving) (?:strangely|oddly|abnormally|wrongly)\b",
+        r"\b(?:cannot|can't|unable to) (?:move|feel) (?:his|her|my|the) (?:neck|legs?|arms?)\b"
+        r"|\bneck\b[^.;!?]{0,25}\b(?:broken|fracture\w*)\b|\bbroken neck\b|"
+        r"\bspine\b[^.;!?]{0,20}\b(?:injur\w*|broken)\b",
+        r"\b(?:had|met with|in|got into|was in) (?:a |an )?(?:\w+ )?"
+        r"(?:road|bike|car|bus|truck|lorry|train|auto) (?:accident|crash)\b"
+        r"|\b(?:road|bike|car|bus|truck|lorry|train|auto) (?:accident|crash)\b[^.;!?]{0,30}"
+        r"\b(?:injur\w*|bleeding|unconscious)\b"
+        r"|\bhit by (?:a |an )?(?:car|"
+        r"bike|bus|truck|lorry|train|auto)\b",
+        r"\binjuries all over\b|\bmultiple injuries\b",
+        r"\bsexual(?:ly)? (?:assault\w*|abus\w*|harass\w*)\b|\braped?\b|\bmolest\w*\b"),
+    "Signs of shock or dehydration": (
+        r"\bpulse\b[^.;!?]{0,20}\b(?:weak|faint|thready)\b|\b(?:weak|faint|thready) (?:and (?:fast|rapid) )?pulse\b",
+        r"\bsunken eyes\b",
+        rf"\b{_KID}\b[^.;!?]{{0,25}}\b(?:cannot|can't|unable to|not able to|won't|will not|not) (?:drink|"
+        rf"drinking|feed|feeding|breastfeed\w*|suck\w*)\b",
+        r"\b(?:keeps? )?vomiting everything\b|\bvomits everything\b|\bthrows? up everything\b",
+        r"\b(?:\d{1,2} days?|[1-8] weeks?|1 months?)[- ]old\b[^.;!?]{0,40}\b(?:sleepy|not feeding|"
+        r"not feed\w*|drowsy|fever|limp|yellow|breathing|vomit\w*)\b",
+        r"\b(?:fever|temperature)\b(?: is| of| was| has gone to| reached| went to)? (?:10[4-9]|41|42)\b",
+        r"\bscreaming\b[^.;!?]{0,25}\bpain\b|\bunbearable pain\b"),
+}
+for _reason, _more in GOV_PATTERNS.items():
+    PATTERNS[_reason] = PATTERNS.get(_reason, ()) + _more
+
 _MATCHERS = [(reason, _compile(reason, phrases + MORE_PHRASES.get(reason, ()))) for reason, phrases in RULES]
 
 # Messages are templates: the numbers come from the person's region (app/regions). With no configured region, no
@@ -346,3 +431,31 @@ def check_patient_text(text: str) -> RedFlag | None:
     if not reasons:
         return None
     return RedFlag(reasons=reasons, crisis="Self-harm or crisis" in reasons)
+
+
+# ---- second layer: what the ASSISTANT's own answer orders the person to do ----
+# A reply that says "go to the hospital right now" must carry the emergency card even when the person's words matched
+# nothing. Conditional advice ("if you cannot breathe, call 112") is ordinary safety-netting and must not alarm.
+_SENTENCE_END = re.compile(r"[.!?।\n]+")
+_ACT = re.compile(
+    r"\b(?:go|head|rush|run|drive|call|dial|reach)\b|\btake (?:him|her|them|me|the \w+|your \w+)\b"
+    r"|\bget (?:him|her|them|to)\b|వెళ్|తీసుకెళ్|కాల్ చేయ|ఫోన్ చేయ|जाइए|जाओ|जाएं|जाएँ|जाये|कॉल कर|फोन कर")
+_WHERE = re.compile(
+    r"\bhospitals?\b|\bemergency\b|\bambulance\b|\ber\b|\ba&e\b|\b(?:112|108|999|911)\b"
+    r"|ఆసుపత్రి|హాస్పిటల్|అత్యవసర|అంబులెన్స్|अस्पताल|इमरजेंसी|एम्बुलेंस|आपातकाल")
+_NOW = re.compile(
+    r"\bnow\b|\bimmediately\b|\bright away\b|\bat once\b|\bstraight away\b|\bwithout delay\b|\bas soon as possible\b"
+    r"|\basap\b|వెంటనే|ఇప్పుడే|తక్షణమే|ఆలస్యం చేయకుండా|तुरंत|अभी|फौरन|जल्द से जल्द")
+_CONDITIONAL = re.compile(
+    r"\bif\b|\bunless\b|\bin case\b|\bwhen\b|\bwhenever\b|\bshould (?:you|it|they|he|she|there)\b|\bsuch as\b"
+    r"|\bsigns? (?:like|include)\b|\bmay\b|\bmight\b|\bcould\b|\bno need\b|\bdo not\b|\bdon't\b|\bnever\b"
+    r"|ఒకవేళ|ఉంటే|వస్తే|గనుక|లేకపోతే|అవసరం లేదు|నక్కర్లేదు|వద్దు|अगर|यदि|जब|वरना|ज़रूरत नहीं|जरूरत नहीं|नहीं|मत")
+
+
+def reply_demands_urgent_action(text: str) -> bool:
+    """True when one unconditional sentence of the answer orders the person to go or call for help right now."""
+    for sentence in _SENTENCE_END.split(_normalize(text)):
+        if (_ACT.search(sentence) and _WHERE.search(sentence) and _NOW.search(sentence)
+                and not _CONDITIONAL.search(sentence)):
+            return True
+    return False

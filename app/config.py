@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     gemini_timeout_s: float = 20.0
     gemini_turn_deadline_s: float = 45.0
 
+    # Second safety layer: the model's own urgency level and a check of its answer may ADD an emergency card, never
+    # remove one. Turn off if it raises too many false alarms; the phrase list on the person's words stays on.
+    safety_second_layer: bool = True
+
     google_maps_api_key: str = ""
     nominatim_user_agent: str = "MediMitraVoice/0.1 (hackathon prototype)"
 
