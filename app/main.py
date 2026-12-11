@@ -3,6 +3,8 @@ import asyncio
 import base64
 import hashlib
 import logging
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +89,13 @@ class Services:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="MediMitra Voice", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+        yield
+        await app.state.services.voice.aclose()
+
+    app = FastAPI(title="MediMitra Voice", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
     app.state.services = Services(settings)
     for b in blockers(settings):
         log.warning("NOT production-ready: %s", b)
@@ -135,7 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resp.headers["Cache-Control"] = "no-cache"
             resp.headers["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' data:; media-src 'self' data: blob:; "
-                "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+                "style-src 'self'; font-src 'self'; "
                 "connect-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'")
         if request.url.scheme == "https":
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -420,6 +428,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """`extras=False` (only for an over-limit emergency): no saving, and no offer of hospital search or voice."""
         lang = language if language in LANGS else "auto"
         region = get_region(country)
+        started = time.perf_counter()
+        stt_ms = llm_ms = tts_ms = None  # milliseconds per stage; None when a stage did not run
+
+        def since(t: float) -> int:
+            return round((time.perf_counter() - t) * 1000)
 
         # 1. Hear: speech-to-text (or typed text). Audio stays in memory and is discarded after transcription.
         heard_lang = None
@@ -431,7 +444,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             secs = wav_seconds(data)
             if secs is not None and secs > s.settings.max_audio_seconds:
                 raise HTTPException(413, "That recording is too long. Please keep each question under 30 seconds.")
+            t = time.perf_counter()
             tr = await s.voice.transcribe(data, audio.content_type or "audio/wav", lang)
+            stt_ms = since(t)
             del data
             user_text, heard_lang = tr.text, tr.language
         else:
@@ -504,7 +519,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                    f"Person said they are in {place}; search radius {radius_km} km." if place else
                    "Person's location is not known yet.")
             note = f"{LANG_NOTE[lang]} {loc} {region.prompt_note()}"
+            t = time.perf_counter()
             ans = await s.agent.reply(history, note, find_doctors)
+            llm_ms = since(t)
             reply = ans.text
             save("assistant", reply)
 
@@ -513,10 +530,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if emergency:
             audio_out, problem = None, None if emergency["speak"] else "Voice is unavailable right now."
         else:
+            t = time.perf_counter()
             audio_out, problem = await tts(s, reply, speak_lang)
+            tts_ms = since(t)
+        timings = {"stt_ms": stt_ms, "llm_ms": llm_ms, "tts_ms": tts_ms, "total_ms": since(started)}
+        log.info("turn timing %s", " ".join(f"{k}={v}" for k, v in timings.items()))  # numbers only, never content
         return {"transcript": user_text, "heard_language": heard_lang, "reply": reply,
                 "reply_language": speak_lang, "audio_b64": audio_out, "voice_problem": problem,
-                "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors}
+                "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors, "timings": timings}
 
     # ---------- doctors, summary, tts ----------
     class DoctorsIn(BaseModel):

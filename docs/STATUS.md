@@ -10,13 +10,23 @@
   and 60 s ends it. A typed question skips the greeting audio. A typed emergency is answered even while an earlier
   question is still pending.
 - The page and scripts are now revalidated on every load, so a cached old script cannot meet the new server.
-- 172 automated tests pass; ruff clean. The page was checked by hand in one desktop browser (and a phone-sized
+- 184 automated tests pass; ruff clean. The page was checked by hand in one desktop browser (and a phone-sized
   window) with fake providers. No live provider, microphone or phone testing; no automated browser tests; pip-audit
   not re-run.
+- Speed groundwork (11 Dec 2026): Sarvam calls share one connection (no new handshake per call); every turn returns
+  `timings` (`stt_ms`, `llm_ms`, `tts_ms`, `total_ms`) and logs the same numbers, never any content; after 5 s the
+  page says "Still thinking… one moment". No real-provider measurement yet, so no claim about how much this saves.
+- Interface polish (11 Dec 2026, CSS and a few lines of script, no new libraries): new words fade in, later cards
+  enter slightly after the first (the emergency card never waits), controls give press feedback, the orb eases
+  smaller when cards open. All of it is switched off under "reduce motion".
 - **Limits:** after a cancel or time-out the server finishes the abandoned question (it may appear in history, and the
   next non-emergency question can be told to wait). Spoken emergencies still wait for speech-to-text. Emergency voice
   counts against the voice rate limit; over it, text only. If the page itself cannot load, there is no strip.
-- **Open:** clinical and native-speaker review of phrases and wording (including the new strip); emergency audio
+- Fonts (11 Dec 2026): Plus Jakarta Sans and Noto Sans Telugu are served from `app/static/fonts/` (about 170 KB,
+  SIL OFL 1.1, source and checksums in its README). A visit no longer contacts Google, and the security policy no
+  longer allows Google font hosts. Hindi (Devanagari) is not bundled and uses the device font, as before.
+- **Open:** reduce-motion behaviour was not emulated in the browser (only the CSS was read); clinical and
+  native-speaker review of phrases and wording (including the new strip); emergency audio
   clips; remaining items in BETA_ROADMAP.md.
 
 ## Owner setup and pre-release checks (latest)

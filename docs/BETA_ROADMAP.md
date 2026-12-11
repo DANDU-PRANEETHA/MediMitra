@@ -13,6 +13,8 @@ Written 6 Dec 2026 against commit `f70244a`. Evidence and line numbers describe 
 | E-4 | Done except pre-rendered audio | Clips need the paid TTS calls (D-6) and a listening check; until then voice is fetched after the card |
 | E-5 | Done | A cached greeting was not added |
 | E-6 | Done | Telugu and Hindi wording review |
+| L-1 | Started | Each turn returns and logs stage times (numbers only). Not yet: browser-side times, a report over many turns, real-provider baseline (needs approved paid calls) |
+| L-2 (part) | Done | One reused connection for Sarvam calls. Streaming is not started |
 | All other items | Not started | |
 Short version: [BETA_SUMMARY.md](BETA_SUMMARY.md).
 

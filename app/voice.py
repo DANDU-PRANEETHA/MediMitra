@@ -62,7 +62,23 @@ def _clean_for_speech(text: str) -> str:
 class SarvamVoice:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self.s = settings
-        self._client = client
+        self._client = client  # injected (tests)
+        self._own: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        """One connection pool for every call, so each does not pay for a new TLS handshake. A client belongs to the
+        event loop that made it, so a different loop (tests, a restarted worker) gets its own."""
+        if self._client is not None:
+            return self._client
+        loop = asyncio.get_running_loop()
+        if self._own is None or self._own[0] is not loop:
+            self._own = (loop, httpx.AsyncClient(timeout=30))
+        return self._own[1]
+
+    async def aclose(self) -> None:
+        if self._own is not None and self._own[0] is asyncio.get_running_loop():
+            await self._own[1].aclose()
+        self._own = None
 
     async def _post(self, path: str, **kw) -> httpx.Response:
         if not key_ok(self.s.sarvam_api_key):
@@ -70,11 +86,7 @@ class SarvamVoice:
         headers = {"api-subscription-key": self.s.sarvam_api_key, **kw.pop("headers", {})}
         url = self.s.sarvam_base_url.rstrip("/") + path
         try:
-            if self._client is not None:
-                r = await self._client.post(url, headers=headers, **kw)
-            else:
-                async with httpx.AsyncClient(timeout=30) as c:
-                    r = await c.post(url, headers=headers, **kw)
+            r = await self._http().post(url, headers=headers, **kw)
         except httpx.TimeoutException as e:
             raise VoiceError("The voice service took too long. Please try again.", 504) from e
         except httpx.HTTPError as e:

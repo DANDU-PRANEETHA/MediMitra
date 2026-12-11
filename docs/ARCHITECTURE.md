@@ -19,11 +19,12 @@ Browser (app/static)                         FastAPI (app/main.py)
   hide an emergency and the model's own cautious wording can never cause a false alarm.
 - A flagged turn returns without calling the voice or map services. The page shows the card, then fetches the audio
   (`/api/tts`) and nearby hospitals (`/api/doctors`) on their own; either can fail without touching the card.
+- Each turn returns stage timings (`timings`) and logs them as numbers only; Sarvam calls reuse one HTTP connection.
 - The page watches every question and connection: a call strip for the selected country at 12 s or on failure,
   cancel by tapping the circle, time-out at 60 s.
 - Doctor ranking: `2 × Bayesian-damped rating + log10(reviews) + 1.5 × nearness`. Places beyond the radius,
   closed, or without coordinates are dropped. Radius > 50 km uses a rectangle restriction (API circle cap).
-- Security: CSP (`script-src 'self'`, no inline scripts), nosniff, no-referrer, Permissions-Policy limited to
+- Security: CSP (`script-src 'self'`, no inline scripts, styles and fonts only from this server), nosniff, no-referrer, Permissions-Policy limited to
   mic + geolocation, non-root container, keys only from env.
 - Conversations: owned by an anonymous device id derived from an HttpOnly cookie (see below).
   `GET /api/sessions` lists that device's conversations; every session read/turn/summary/delete checks ownership.

@@ -1,5 +1,16 @@
 /* MediMitra: white healthcare interface with a living red voice orb.
    The orb is the only strongly coloured element; red elsewhere is reserved for actions, focus and emergencies. */
+/* Fonts are served from /static/fonts (variable files: one per script covers every weight). */
+@font-face { font-family: "Plus Jakarta Sans"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url(/static/fonts/plus-jakarta-sans-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Plus Jakarta Sans"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url(/static/fonts/plus-jakarta-sans-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Noto Sans Telugu"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url(/static/fonts/noto-sans-telugu.woff2) format("woff2");
+  unicode-range: U+0951-0952, U+0964-0965, U+0B83, U+0C00-0C7F, U+1CD5-1CD6, U+1CD8, U+1CDA, U+1CF2, U+200C-200D, U+25CC; }
+
 :root {
   /* Surfaces and text */
   --bg: #ffffff;
@@ -106,7 +117,8 @@ select option:checked { background: var(--red-100); color: var(--fg); }
   --size: min(62vw, 32vh, 260px); flex: none;
   position: relative; width: var(--size); height: var(--size); border-radius: 50%;
   border: 0; padding: 0; background: transparent; -webkit-tap-highlight-color: transparent;
-  transform: scale(calc(1 + var(--lvl) * 0.16)); transition: transform 0.12s linear;
+  transform: scale(calc(1 + var(--lvl) * 0.16));
+  transition: transform 0.12s linear, width 0.4s ease, height 0.4s ease;  /* size eases when the cards open */
 }
 .orb::before {
   content: ""; position: absolute; inset: -24%; border-radius: 50%; z-index: -1; pointer-events: none;
@@ -203,6 +215,17 @@ body.orb-error .status { color: var(--accent-ink); }
 .card { background: var(--panel); border: 1px solid var(--panel-b); border-radius: 18px; padding: 16px; animation: rise 0.35s ease;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.cards > .card:nth-child(2) { animation-delay: 0.08s; animation-fill-mode: backwards; }
+.cards > .card:nth-child(n+3) { animation-delay: 0.16s; animation-fill-mode: backwards; }
+
+/* New words fade in rather than snapping; the emergency card never waits (it is the first card, no delay). */
+.fresh { animation: fresh 0.28s ease; }
+@keyframes fresh { from { opacity: 0; transform: translateY(4px); } }
+
+/* Press feedback on the controls (not the orb: its size already follows the voice). */
+.call, .pill, .chip, .ctl svg, .icon-btn { transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease; }
+.call:active, .pill:active, .chip:active, .icon-btn:active { transform: scale(0.96); }
+.sos-strip { animation: rise 0.3s ease; }
 .card h3 { margin: 0 0 4px; font-size: 16px; color: var(--fg); }
 .card .sub { color: var(--mut); font-size: 13px; margin: 0 0 12px; }
 .card.emergency { background: var(--red-50); border-color: var(--red-300); }
@@ -326,8 +349,10 @@ body.compact .orb { --size: min(36vw, 17vh, 150px); }
 }
 /* Reduced motion: no rotation, rings, scaling or nudging; the orb keeps a very slow colour fade so it still looks alive. */
 @media (prefers-reduced-motion: reduce) {
-  .orb, .orb::before, .core, .core::before, .ring, .card { animation: none !important; }
+  .orb, .orb::before, .core, .core::before, .ring, .card, .fresh, .sos-strip { animation: none !important; }
   .orb { transform: none !important; transition: none; }
+  .call, .pill, .chip, .ctl svg, .icon-btn { transition: none; }
+  .call:active, .pill:active, .chip:active, .icon-btn:active { transform: none; }
   .b1, .b2, .b3 { animation: fade 12s ease-in-out infinite !important; }
   .b2 { animation-delay: -4s !important; }
   .b3 { animation-delay: -8s !important; }

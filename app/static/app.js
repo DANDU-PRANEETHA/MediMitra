@@ -14,7 +14,7 @@ const S = {
   epoch: 0, abort: null, cancel: null,
 };
 // A request with no answer after SLOW_MS shows the call strip and can be cancelled; GIVE_UP_MS ends it.
-const SLOW_MS = 12000, GIVE_UP_MS = 60000;
+const SLOW_MS = 12000, GIVE_UP_MS = 60000, PATIENCE_MS = 5000;
 const STATUS = {
   idle: "Tap the circle and ask your health question",
   listening: "Listening… మాట్లాడండి",
@@ -100,11 +100,20 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+// Set a line of text and, when it has changed, let it fade in (class "fresh", restarted each time).
+function swapText(id, text) {
+  const e = $(id);
+  if (e.textContent === text) return;
+  e.textContent = text;
+  e.classList.remove("fresh");
+  if (text) { void e.offsetWidth; e.classList.add("fresh"); }
+}
+
 function setState(st, statusText) {
   S.state = st;
   document.body.dataset.state = st;
   document.body.classList.toggle("live", S.live);
-  $("status").textContent = statusText || STATUS[st];
+  swapText("status", statusText || STATUS[st]);
   $("talk-label").textContent = S.live ? "Stop" : "Talk";
   $("orb").setAttribute("aria-label", S.live ? (st === "speaking" ? "Interrupt" : "Stop conversation") : "Tap to talk");
 }
@@ -215,7 +224,7 @@ function onFrame(f) {
     if (v.voiced > VAD.startAfter) { v.inSpeech = true; v.chunks = v.pre.slice(); v.heard = 0; return; }
     const waited = (performance.now() - v.started) / 1000;
     if (waited > VAD.pauseAfter) pauseConversation("Paused – tap the circle when you are ready to talk.");
-    else if (waited > VAD.nudgeAfter && !v.nudged) { v.nudged = true; $("status").textContent = "Still listening… take your time"; }
+    else if (waited > VAD.nudgeAfter && !v.nudged) { v.nudged = true; swapText("status", "Still listening… take your time"); }
     return;
   }
   v.chunks.push(f); v.heard += dt;
@@ -311,17 +320,21 @@ async function watched(request) {
     if (S.abort !== ctl) return;
     S.cancel = () => { cancelled = true; ctl.abort(); };
     showSos("Still working.");
-    $("status").textContent = "Still working… tap the circle to cancel";
+    swapText("status", "Still working… tap the circle to cancel");
     $("orb").setAttribute("aria-label", "Cancel");
   }, SLOW_MS);
   const giveUp = setTimeout(() => ctl.abort(), GIVE_UP_MS);
+  // Plain reassurance, not a progress report: the server does not say which stage it is in.
+  const patience = setTimeout(() => {
+    if (S.abort === ctl && !S.cancel && $("status").textContent === STATUS.thinking) swapText("status", "Still thinking… one moment");
+  }, PATIENCE_MS);
   S.abort = ctl;
   try { return await request(ctl.signal); }
   catch (e) {
     if (e.name !== "AbortError") throw e;
     const err = new Error(cancelled ? "Cancelled." : "MediMitra took too long to answer."); err.gaveUp = true; throw err;
   } finally {
-    clearTimeout(slow); clearTimeout(giveUp);
+    clearTimeout(slow); clearTimeout(giveUp); clearTimeout(patience);
     if (S.abort === ctl) S.abort = S.cancel = null;
   }
 }
@@ -356,7 +369,7 @@ async function startConversation() {
     if (turn !== S.epoch) return;
     hideSos();
     if (s) {
-      $("cap-you").textContent = ""; $("cap-mitra").textContent = s.greeting;
+      swapText("cap-you", ""); swapText("cap-mitra", s.greeting);
       await speakReply(s);
       if (turn !== S.epoch) return;
     }
@@ -427,8 +440,8 @@ async function sendWhileBusy(text) {
 
 async function showReply(r, turn) {
   hideSos();
-  $("cap-you").textContent = r.transcript;
-  $("cap-mitra").textContent = r.reply;
+  swapText("cap-you", r.transcript);
+  swapText("cap-mitra", r.reply);
   const card = renderCards(r);
   if (r.emergency) {
     // The numbers are on screen before anything else is requested; voice and hospitals follow on their own.
@@ -729,8 +742,8 @@ function continueChat(id) {
   const turns = S.viewTurns || [];
   const lastUser = [...turns].reverse().find((t) => t.role === "user");
   const lastBot = [...turns].reverse().find((t) => t.role === "assistant");
-  $("cap-you").textContent = lastUser ? lastUser.text : "";
-  $("cap-mitra").textContent = lastBot ? lastBot.text : "";
+  swapText("cap-you", lastUser ? lastUser.text : "");
+  swapText("cap-mitra", lastBot ? lastBot.text : "");
   $("cards").replaceChildren(); document.body.classList.remove("compact");
   $("drawer").hidden = true;
   setState("idle", "Tap the circle to continue this conversation");
@@ -833,7 +846,7 @@ function showPrivacy() {
 function resetScreen() {
   newTurn(); hideSos();
   if (S.state === "thinking") { S.live = false; stopMic(); setState("idle"); }
-  setSid(null); $("cap-you").textContent = ""; $("cap-mitra").textContent = "";
+  setSid(null); swapText("cap-you", ""); swapText("cap-mitra", "");
   $("cards").replaceChildren(); document.body.classList.remove("compact");
 }
 

@@ -47,3 +47,8 @@
 27. **A request with no answer warns at 12 s and ends at 60 s**; a tap can cancel only after the warning, so an
     accidental double tap does not. Nothing is resent automatically.
 28. **The page and scripts are served `Cache-Control: no-cache`**, so the browser revalidates them on each load.
+29. **Stage timings are numbers only** (11 Dec 2026): per-turn milliseconds in the response and one log line; no text,
+    session id or place. The "still thinking" line is reassurance, not a progress report, because the server does not
+    yet say which stage it is in.
+30. **Fonts are bundled, not loaded from Google** (11 Dec 2026): no third party sees a visitor's IP address, the page
+    does not wait on one, and the content security policy allows only this server for styles and fonts.
