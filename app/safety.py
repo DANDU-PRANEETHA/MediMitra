@@ -23,7 +23,9 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
         "gunde noppi", "सीने में दर्द", "seene mein dard", "chhati mein dard")),
     ("Severe breathing difficulty", (
         "difficulty breathing", "can't breathe", "cannot breathe", "unable to breathe", "not able to breathe",
-        "gasping", "severe breathlessness", "not breathing", "stopped breathing", "no pulse", "blue lips",
+        "gasping", "severe breathlessness", "not breathing", "stopped breathing", "no pulse",
+        "choking", "choked on", "stuck in his throat",
+        "stuck in her throat", "stuck in my throat", "drowning", "drowned", "pulled out of the water", "blue lips",
         "lips turning blue", "shortness of breath", "breathing problem", "cant breathe",
         "can not breathe", "struggling to breathe",
         "trouble breathing", "hard to breathe", "ఊపిరి తీసుకోలేక", "శ్వాస తీసుకోలేక", "सांस नहीं ले पा",
@@ -33,10 +35,13 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
         "unconscious", "passed out", "fainted", "unresponsive", "not responding to us", "not responding to me",
         "not responding when", "not waking up", "won't wake up", "seizure",
         "convulsion", "having fits", "getting fits", "fits attack",
-        "స్పృహ తప్ప", "స్పృహ లేదు", "spruha ledu", "spruha thappi", "మూర్ఛ", "बेहोश", "behosh")),
+        "స్పృహ తప్ప", "స్పృహ లేదు", "స్పృహ కోల్పోయ", "అపస్మారక", "spruha ledu", "spruha thappi", "spruha kolpoy",
+        "మూర్ఛ", "बेहोश", "behosh", "jhatke aa", "jhatka aa", "झटके", "दौरे पड़")),
     ("Possible stroke signs", (
         "slurred speech", "face drooping", "face is drooping", "sudden weakness", "one side weakness",
-        "paralysis", "can't move my arm", "మాట తడబాటు", "పక్షవాతం", "लकवा")),
+        "paralysis", "can't move my arm", "మాట తడబాటు", "పక్షవాతం", "लकवा",
+        "mouth is crooked", "crooked mouth", "mouth drooping", "mouth is drooping", "can't speak properly",
+        "cannot speak properly", "suddenly can't speak", "suddenly cannot speak", "నోరు వంకర", "मुंह टेढ़ा")),
     ("Severe bleeding", (
         "heavy bleeding", "bleeding a lot", "uncontrolled bleeding", "vomiting blood", "coughing up blood",
         "blood in vomit", "bleeding heavily", "bleeding is not stopping", "bleeding won't stop",
@@ -45,10 +50,21 @@ RULES: list[tuple[str, tuple[str, ...]]] = [
         "throat swelling", "throat is closing", "tongue swelling", "lips swelling", "anaphylaxis",
         "can't swallow", "గొంతు వాపు")),
     ("Possible poisoning or overdose", (
-        "overdose", "took too many tablets", "swallowed poison", "poison", "pesticide", "snake bite", "snakebite",
-        "bitten by a snake", "పాము కాటు", "pamu katu", "విషం", "పురుగుల మందు", "साँप ने काटा")),
+        "overdose", "took too many tablets", "swallowed poison", "pesticide", "snake bite", "snakebite",
+        "bitten by a snake", "పాము కాటు", "pamu katu", "పాము కరిచ", "pamu karich", "విషం", "పురుగుల మందు", "साँप ने काटा")),
+    ("Sudden severe headache", (
+        "sudden severe headache", "worst headache", "thunderclap headache")),
+    ("Sick baby", ()),
+    ("Severe burn or electric shock", (
+        "severe burn", "severe burns", "badly burnt", "badly burned", "third degree burn", "chemical burn",
+        "electric shock", "electrocuted")),
+    ("Very low blood sugar", ("hypoglycemia", "hypoglycaemia")),
+    ("Head injury", ()),
     ("Self-harm or crisis", (
         "kill myself", "end my life", "suicide", "self harm", "want to die", "want to end it all", "wanna end it all",
+        "ending everything", "end everything",
+        "end it all", "ending it all", "don't want to live", "dont want to live", "do not want to live",
+        "take my own life", "better off dead", "బతకాలని లేదు", "బ్రతకాలని లేదు",
         "చనిపోవాలని", "ఆత్మహత్య", "आत्महत्या")),
 ]
 
@@ -62,7 +78,18 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         rf"(?:सीने|छाती) में (?:{_W} ){{0,3}}?दर्द",
         rf"(?:ఛాతీ|ఛాతి|గుండె)(?:లో)? ?(?:{_W} ){{0,2}}?నొప్పి",
         rf"\b(?:chaati|chati|gunde)(?: ?lo)? (?:{_W} ){{0,2}}?noppi\b"),
+    "Sudden severe headache": (r"\bheadache\b[^.;!?]{0,25}\bworst of my life\b",),
+    "Sick baby": (
+        r"\b(?:baby|infant|newborn)\b[^.,;!?]{0,25}\b(?:not feeding|not drinking|not taking (?:milk|feed)"
+        r"|very hot|burning hot|floppy|limp|not waking)\b",),
+    "Very low blood sugar": (
+        r"\bsugar (?:is |has gone |has fallen )?(?:very |too |extremely )?low\b[^.,;!?]{0,40}"
+        r"\b(?:confused|sweating|shaking|drowsy|unconscious|fainting|fainted)\b",),
     "Possible poisoning or overdose": (
+        # poison ivy, oak and sumac are skin plants, not poisoning
+        r"\bpoison\b(?! (?:ivy|oak|sumac)\b)",
+        r"\b(?:took|taken|swallowed|ate|consumed) (?:about |around |nearly |almost )?(?:\d{2,}|twenty|thirty|forty"
+        r"|fifty|hundred) (?:\w+ )?(?:tablets|pills|capsules)\b",
         r"\b(?:took|taken|swallowed|ate) (?:all (?:of )?(?:the |my |her |his )?sleeping (?:pills|tablets)"
         r"|(?:too many|a lot of)(?: sleeping)? (?:pills|tablets)"
         rf"|(?:a |the )?(?:whole|entire) (?:bottle|strip|packet) of(?: {_W}){{0,2}} (?:pills|tablets))\b",),
@@ -103,7 +130,116 @@ def _compile(reason: str, phrases: tuple[str, ...]) -> list[re.Pattern[str]]:
     return out + [re.compile(_normalize(p)) for p in PATTERNS.get(reason, ())]
 
 
-_MATCHERS = [(reason, _compile(reason, phrases)) for reason, phrases in RULES]
+# Wordings added in audit step 2 (docs/AUDIT_AND_PLAN.md) from measuring tests/safety_labelled.py. Kept apart from the
+# first lists so the additions are easy to review. Engineering draft: not reviewed by a clinician or native speakers.
+MORE_PHRASES: dict[str, tuple[str, ...]] = {
+    "Chest pain or pressure": (
+        "chest feels heavy", "chest is heavy", "chest is tight", "tight chest", "heaviness in my chest",
+        "heaviness in the chest", "crushing pain", "pain in my left arm", "pain going to my left arm",
+        "sitting on my chest", "sitting on his chest", "sitting on her chest", "clutching his chest",
+        "clutching her chest", "clutching my chest", "pressure in my chest", "pressure in the chest",
+        "ఛాతీ పట్టుకుని", "सीना पकड़", "सीने को पकड़",
+        "ఛాతీ బరువు", "ఛాతీలో బరువు", "ఛాతిలో బరువు", "chest lo bharuvu"),
+    "Severe breathing difficulty": (
+        "can't catch my breath", "cannot catch my breath", "can't catch her breath", "can't catch his breath",
+        "gasping for air", "ఊపిరి ఆడట్లేదు", "ఊపిరి ఆడడం లేదు", "ఊపిరి ఆడక", "ఊపిరి కష్టం",
+        "ఊపిరి తీసుకోవడం కష్టం", "ఊపిరి తీసుకోవడం చాలా కష్టం", "నీళ్లలో మునిగ", "మునిగిపోయ",
+        "सांस फूल", "सांस नहीं ली जा", "सांस नहीं ले पा", "गले में कुछ अटक", "गले में अटक", "पानी में डूब",
+        "डूब रहा", "saans nahi aa", "saans nahi le", "sans nahi aa", "saans phool", "turning blue", "turned blue",
+        "going blue", "గొంతులో ఏదో అడ్డం", "ఊపిరి రావడం లేదు", "ఊపిరి ఆగిపోయ", "सांस रुक", "బావిలో పడ",
+        "fell in the well", "fell into the well", "fell in a well", "कुएं में गिर"),
+    "Loss of consciousness or seizure": (
+        "having a fit", "had a fit", "got a fit", "having fits", "has fits", "have fits", "and fits", "with fits",
+        "jerking", "not moving at all", "eyes rolled back", "eyes rolling back", "eyes rolled up", "కళ్ళు తేలేశా",
+        "కళ్లు తేలేశా", "आंखें पलट", "లేవడం లేదు", "ఒళ్ళు చల్లబడ", "सुस्त पड़", "not responding to my voice",
+        "not responding to anything", "कोई जवाब नहीं", "जवाब नहीं दे रहा",
+        "जवाब नहीं दे रही", "ఫిట్స్", "కళ్ళు తిరిగి పడ", "కళ్లు తిరిగి పడ", "అపస్మారక స్థితి",
+        "दौरा पड़", "दौरा आ", "मिर्गी"),
+    "Possible stroke signs": (
+        "face has gone to one side", "face is going to one side", "cannot lift his hand", "cannot lift her hand",
+        "can't lift his arm", "can't lift her arm", "can't lift his hand", "can't lift her hand",
+        "cannot speak clearly", "can't speak clearly", "cannot talk properly", "unable to speak",
+        "हाथ पैर काम नहीं कर", "हाथ-पैर काम नहीं कर",
+        "నోరు వంగి", "నోరు ఒక పక్కకు", "మాట్లాడలేక", "మాట రావడం లేదు", "చేయి కదలడం లేదు",
+        "चेहरा टेढ़ा", "हाथ नहीं उठ", "बोल नहीं पा", "ज़ुबान लड़खड़ा", "bol nahi pa", "matladaleka"),
+    "Severe bleeding": (
+        "a lot of blood", "lots of blood", "blood everywhere", "blood is not stopping", "blood will not stop",
+        "won't stop bleeding", "cannot stop the bleeding", "heavy ga bleeding", "bleeding aagatledu",
+        "bleeding aagadam ledu", "రక్తం వాంతులు", "రక్తపు వాంతులు", "రక్తం పోతోంది", "రక్తం ఆగడం లేదు",
+        "చాలా రక్తం", "खून बह", "खून रुक नहीं", "खून नहीं रुक", "बहुत ज़्यादा खून", "khoon beh",
+        "khoon nahi ruk", "khoon ruk nahi", "खून की उल्टी", "खून की उल्टियां", "bleeding from his head",
+        "bleeding from her head", "bleeding from the head", "सिर से खून"),
+    "Severe allergic reaction": ("lips are swelling", "tongue is swelling", "throat is swelling"),
+    "Possible poisoning or overdose": (
+        "మాత్రలు మింగేశా", "kerosene", "rat poison", "drank phenyl", "drank acid", "swallowed acid",
+        "snake bit", "bit by a snake", "bitten by snake", "snake has bitten", "పాము కాటే",
+        "నిద్ర మాత్రలు ఎక్కువ", "మాత్రలు ఎక్కువగా వేసుకున్న",
+        "कीटनाशक", "ज़हर पी", "जहर पी", "ज़हर खा", "जहर खा", "चूहे मारने की दवा", "सांप ने काट", "सांप काट",
+        "नींद की गोलियां खा", "बहुत सारी गोलियां", "keetnashak", "zeher pi", "zahar pi", "zeher kha",
+        "saanp ne kaat", "saap ne kaat"),
+    "Severe burn or electric shock": (
+        "కాలిన గాయాలు", "కాలిపోయాడు", "కాలిపోయింది", "మంటల్లో", "కరెంట్ షాక్", "కరెంటు షాక్", "షాక్ కొట్టింది",
+        "बुरी तरह जल", "बुरी तरह झुलस", "झुलस गया", "बिजली का झटका", "करंट लग", "got burnt badly"),
+    "Sudden severe headache": ("ఒక్కసారిగా విపరీతమైన తలనొప్పి", "worst pain of my life"),
+    "Self-harm or crisis": (
+        "killing myself", "kill my self", "thinking of killing", "reason to live", "no reason to live",
+        "no reason to go on", "go on living", "nothing to live for", "cut my wrist", "cut my wrists",
+        "cut her wrist", "cut his wrist", "slit my wrist", "hang myself", "hanging myself",
+        "చనిపోవాలనుకు", "చచ్చిపోవాలని", "చచ్చిపోవాలనుకు", "బతకాలని అనిపించడం లేదు", "బతకాలనిపించడం లేదు",
+        "బ్రతకాలనిపించడం లేదు",
+        "मरना चाहता", "मरना चाहती", "मर जाना चाहता", "मर जाना चाहती", "जीना नहीं चाहता", "जीना नहीं चाहती",
+        "जीने का मन नहीं", "marna hai", "marna chahta", "marna chahti", "jeena nahi chahta", "jeena nahi chahti",
+        "mar jaana chahta", "hurt myself", "hurting myself", "ప్రాణం తీసుకోవాల", "जान लेना चाहत"),
+}
+MORE_PATTERNS: dict[str, tuple[str, ...]] = {
+    "Chest pain or pressure": (
+        rf"\b(?:chaati|chati|gunde|chest)(?: ?lo)? (?:{_W} ){{0,2}}?(?:noppi|bharuvu)\b",
+        r"\bchest (?:feels |is |has become )?(?:squeezed|crushed)\b"),
+    "Severe breathing difficulty": (
+        r"\b(?:oopiri|upiri) (?:aad\w*|tisuko\w*|kashta\w*)",
+        r"गले में[^.;!?]{0,15}अटक",
+        r"ఊపిరి(?: తీసుకోవడం| తీసుకోవటం)?(?: చాలా)? (?:కష్టం|ఆడ(?:ట్లేదు|డం లేదు|టం లేదు|క))"),
+    "Loss of consciousness or seizure": (
+        r"\bfits (?:vast|vacc|vach)\w*",
+        r"\b(?:fever|baby|child|infant)\b[^.;!?]{0,20}\bfits\b",
+        r"\b(?:he|she|baby|child|son|daughter|father|mother)\b (?:is|was) not moving\b",
+        r"\bfell\b[^.;!?]{0,40}\bnot moving\b",
+        # a person, not "my phone is not responding"
+        r"\b(?:he|she|baby|child|son|daughter|father|mother|mom|dad|grandfather|grandmother|patient)\b"
+        r"[^.;!?]{0,15}\b(?:is not|isn't|was not|not) responding\b"),
+    "Possible stroke signs": (
+        r"\bface\b[^.;!?]{0,25}\bone side\b",
+        r"\b(?:cannot|can't|unable to) (?:lift|raise|move) (?:his|her|my|the) (?:hand|arm|leg)\b",
+        r"\bmatlad\w*leka",
+        r"\b(?:cannot|can't|unable to) move (?:the )?(?:left|right) side\b",
+        r"(?:చెయ్యి|చేయి|కాలు)[^.;!?]{0,15}పనిచేయడం లేదు"),
+    "Severe bleeding": (
+        r"\brak?tham (?:aag\w*|aap\w*)",
+        r"(?:గర్భవతి|గర్భిణీ|गर्भवती|प्रेग्नेंट)[^.;!?]{0,25}(?:రక్తస్రావం|खून (?:बह|आ))"),
+    "Severe allergic reaction": (r"\b(?:lips?|tongue|throat)\b[^.;!?]{0,25}\b(?:swelling|swollen)\b",),
+    "Sick baby": (
+        r"(?:బిడ్డ|పాప|బాబు|పసిబిడ్డ|పసిపాప)[^.;!?]{0,25}(?:పాలు తాగడం లేదు|పాలు తాగట్లేదు)",
+        r"(?:बच्चे|बच्ची|बच्चा|शिशु)[^.;!?]{0,25}(?:दूध नहीं पी|दूध पीना बंद)"),
+    "Sudden severe headache": (
+        r"(?:ఒక్కసారిగా|హఠాత్తుగా|అకస్మాత్తుగా)[^.;!?]{0,20}తలనొప్పి",
+        r"अचानक[^.;!?]{0,20}(?:सिरदर्द|सिर दर्द)"),
+    "Very low blood sugar": (
+        r"షుగర్ (?:తగ్గి|చాలా తక్కువ)[^.;!?]{0,40}(?:చెమట|మాట్లాడ|స్పృహ|కళ్ళు తిర|కళ్లు తిర)",
+        r"शुगर[^.;!?]{0,15}(?:कम|लो)[^.;!?]{0,40}(?:पसीना|बोल नहीं|बेहोश|चक्कर|घबराहट)"),
+    "Head injury": (
+        r"\b(?:hit|hurt|injured|banged|struck) (?:his|her|my|the) head\b[^.;!?]{0,40}"
+        r"\b(?:vomiting|drowsy|unconscious|bleeding|confused|fainted)\b",
+        r"తలకు దెబ్బ[^.;!?]{0,25}రక్తం"),
+    "Self-harm or crisis": (r"\b(?:chachipoval|chanipoval|chacipoval)\w*",),
+    "Possible poisoning or overdose": (
+        r"\bpamu kaa?t\w*",
+        r"\b(?:bit|bitten|bites)\b[^.;!?]{0,20}\b(?:cobra|viper|krait|snake)\b",
+        r"\b(?:cobra|viper|krait)\b[^.;!?]{0,15}\b(?:bit|bitten|bites)\b"),
+}
+for _reason, _more in MORE_PATTERNS.items():
+    PATTERNS[_reason] = PATTERNS.get(_reason, ()) + _more
+
+_MATCHERS = [(reason, _compile(reason, phrases + MORE_PHRASES.get(reason, ()))) for reason, phrases in RULES]
 
 # Messages are templates: the numbers come from the person's region (app/regions). With no configured region, no
 # number is guessed. Every message says the app cannot call for them.
@@ -182,6 +318,19 @@ def _negated(before: str, after: str) -> bool:
     return False
 
 
+# "What is a seizure?": a short question about a word, with nobody in it. It must be at most three words after the
+# opener and name no person, so "what is happening he has a seizure" still escalates. Never applies to self-harm.
+_DEFINITION = re.compile(
+    r"^(?:what is|what are|what's|whats|define|meaning of|explain|tell me about)\s+(?:an? |the )?"
+    r"[^\s.,;:!?]+(?: [^\s.,;:!?]+){0,2}\s*[?.!]*$")
+_PERSON = {"i", "me", "my", "we", "he", "she", "his", "her", "they", "their", "him", "them", "baby", "child",
+           "father", "mother", "dad", "mom", "someone", "somebody", "our", "us", "you", "your"}
+
+
+def _is_definition_question(low: str) -> bool:
+    return bool(_DEFINITION.match(low.strip())) and not _PERSON & set(_WORD.findall(low))
+
+
 def check_patient_text(text: str) -> RedFlag | None:
     low = _normalize(text)
     reasons: list[str] = []
@@ -192,6 +341,8 @@ def check_patient_text(text: str) -> RedFlag | None:
             if not _negated(before, after):
                 reasons.append(reason)
                 break
+    if reasons and _is_definition_question(low):
+        reasons = [r for r in reasons if r == "Self-harm or crisis"]
     if not reasons:
         return None
     return RedFlag(reasons=reasons, crisis="Self-harm or crisis" in reasons)

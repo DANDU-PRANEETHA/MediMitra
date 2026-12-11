@@ -188,6 +188,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def agent_err(request: Request, e: AgentError) -> JSONResponse:
         return JSONResponse({"detail": with_guidance(request, str(e))}, status_code=e.status)
 
+    @app.exception_handler(Exception)
+    async def unexpected_err(request: Request, e: Exception) -> JSONResponse:
+        log.error("unexpected error on %s: %s", request.url.path, type(e).__name__)  # the type only, never the content
+        return JSONResponse({"detail": with_guidance(request, "Something went wrong on our side. Please try again.")},
+                            status_code=500)
+
     @app.exception_handler(HTTPException)
     async def http_err(request: Request, e: HTTPException) -> Response:
         if e.status_code in (429, 503):  # turned away by a limit or a busy server
@@ -497,8 +503,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return {"error": "location unknown; ask the person for their town, city or postcode, or to set "
                                  "location"}
             specialty = str(args.get("specialty") or "general physician")
-            res = await s.doctors.search(specialty, c_lat, c_lng, int(args.get("radius_km") or radius_km),
-                                         country=cc)
+            try:
+                res = await s.doctors.search(specialty, c_lat, c_lng, int(args.get("radius_km") or radius_km),
+                                             country=cc)
+            except MAP_ERRORS as e:
+                log.warning("doctor search failed: %s", type(e).__name__)  # the answer is still given, without a list
+                return {"error": MAP_DOWN}
             doctors = {**res.to_dict(), "near": where}
             if "emergency" in specialty.lower() or "hospital" in specialty.lower():
                 doctors["note"] = (LISTINGS_NOTE + " " + (doctors.get("note") or "")).strip()
@@ -520,7 +530,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # 3. Think: Gemini with the doctor-finder tool.
             history = [{"role": t["role"], "text": t["text"]} for t in s.store.history(session_id)
                        if t["kind"] in ("chat", "greeting", "emergency")]
-            loc = (f"Person's location is known (lat {lat:.3f}, lng {lng:.3f}); search radius {radius_km} km."
+            # No coordinates in the prompt: the search reads them from the request, so the model never needs them.
+            loc = (f"Person's location is known; search radius {radius_km} km."
                    if lat is not None and lng is not None else
                    f"Person said they are in {place}; search radius {radius_km} km." if place else
                    "Person's location is not known yet.")
@@ -568,7 +579,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lat, lng, where, cc = g.lat, g.lng, g.label, g.country
         if lat is None or lng is None:
             raise HTTPException(400, "Share your location or type a town, city or postcode.")
-        res = await s.doctors.search(body.specialty, lat, lng, body.radius_km, country=cc)
+        try:
+            res = await s.doctors.search(body.specialty, lat, lng, body.radius_km, country=cc)
+        except MAP_ERRORS as e:
+            raise HTTPException(502, MAP_DOWN) from e
         out = {**res.to_dict(), "near": where}
         if "emergency" in body.specialty.lower() or "hospital" in body.specialty.lower():
             out["note"] = (LISTINGS_NOTE + " " + (out.get("note") or "")).strip()
