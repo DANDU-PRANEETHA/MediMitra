@@ -139,3 +139,11 @@ signs (p.9). Not downloaded: ASHA and CHO modules and the ICMR newborn triage (s
   and a "what is snake bite first aid" question already alarmed before this step (not changed).
 - **Not covered:** the documents' vital-sign thresholds (pulse, BP, SpO2) are not in speech; maternal and newborn lists (ICMR) not
   read; Telugu and Hindi are 8 and 7 sentences only. A clinician must review every wording before it is called safe.
+
+## 9. Step 2d result: quick emergency check (11 Dec 2026) [Measured in a browser pane and by tests]
+Built as decision 34. `tests/test_quickcheck.py` (6 tests: four questions in order, three languages each, no literal phone number,
+no medicine or dose wording, file and dialog served). Browser pane: opened on desktop and at 375 px width; all-"no" path, "yes"
+path, focus on the call button, focus returns to the opening button on close; the call button is 299 x 56 px on a phone.
+- **Not done:** a test on a real phone with a real call; a screen-reader test; native-speaker and doctor review of the lines.
+- **Open question for the owner:** whether a "yes" should also send the person's location to the hospital search (it does not now,
+  to keep the check free of any request).

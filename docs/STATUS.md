@@ -136,3 +136,4 @@
 
 - Second safety layer (audit step 2b, 11 Dec 2026): model urgency line, check of the answer, card stays for about three exchanges, off switch `SAFETY_SECOND_LAYER`. Add-only. 260 tests pass offline; real-model behaviour not yet measured. Not committed.
 - Government-sourced danger signs (audit step 2c, 11 Dec 2026): 61 sentences from two NHSRC / F-IMNCI lists; first run 43%, now 100% on that set, 21 look-alikes unalarmed. 356 tests pass. Not clinician reviewed. Not committed.
+- Quick emergency check (audit step 2d, 11 Dec 2026): button plus four yes/no questions, works without mic or model, wording in `app/static/quickcheck.json`. 362 tests pass; browser-checked on desktop and 375 px. Not tried on a real phone; lines not clinician reviewed. Not committed.

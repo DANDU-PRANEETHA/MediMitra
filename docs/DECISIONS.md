@@ -66,3 +66,11 @@
     breathe, call 112") never alarms. `SAFETY_SECOND_LAYER=false` turns (a) and (b) off; (c) and the phrase list stay on.
     Why: a measured 23% catch rate of the phrase list on unseen sentences. No new vendor and no new text leaves the server.
     Not yet measured against the real model (needs paid calls); not clinically reviewed.
+34. **Quick emergency check** (11 Dec 2026): an always-visible "Emergency check" button opens four big yes/no questions
+    (not responding, breathing, heavy bleeding, fit). Any "yes" shows the region's emergency number as one large call button
+    plus one first-aid line; four "no" shows a "call if still worried" line. It needs no microphone, no model and no request
+    beyond the page's own files; the wording is in `app/static/quickcheck.json` (English, Telugu, Hindi) and the number always
+    comes from the person's region, never from the file. Only the emergency number is shown, not the mental-health line.
+    Limits: the first-aid lines are plain, widely taught steps drawn partly from the F-IMNCI treat column (position the
+    unconscious, protect the neck, press on bleeding, no tourniquet) and partly general first aid, so a doctor must review
+    them; Telugu and Hindi were not checked by native speakers; not tried on a real phone.

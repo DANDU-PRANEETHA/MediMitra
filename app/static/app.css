@@ -377,6 +377,29 @@ body.live .ctl.primary .i-stop { display: block; background: var(--fg); }
 .summary-body dl { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; margin: 0; }
 .summary-body dt { color: var(--mut); font-size: 13px; }
 .summary-body dd { margin: 0; }
+/* Quick emergency check: big targets, one question at a time. Red marks only the call and the alert. */
+.sos-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--danger-ink); border-color: var(--red-300); background: var(--red-50); font-weight: 600; }
+.sos-chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sos-chip:hover { border-color: var(--red-400); }
+.quick { max-height: 90vh; overflow-y: auto; }
+.quick-step { margin: 0 0 6px; color: var(--mut); font-size: 13px; font-variant-numeric: tabular-nums; }
+.quick-q { margin: 0 0 8px; font-size: 20px; line-height: 1.35; font-weight: 600; text-wrap: balance; }
+.quick-q.strong { color: var(--red-900); }
+.quick-aid { margin: 10px 0 0; font-size: 16px; line-height: 1.5; color: var(--fg); text-wrap: pretty; }
+.quick-note { margin: 14px 0 0; font-size: 12px; line-height: 1.5; color: var(--mut); text-wrap: pretty; }
+.quick-alert { background: var(--red-50); border: 1px solid var(--red-300); border-radius: 14px; padding: 12px 14px; }
+.quick .call-row { margin-top: 14px; }
+.quick .call { flex: 1 1 100%; justify-content: center; min-height: 56px; font-size: 22px; }
+.qc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.qc-actions.single { grid-template-columns: 1fr; }
+.qc-btn { min-height: 64px; border-radius: 16px; border: 1.5px solid var(--panel-b); background: var(--panel); color: var(--fg); font: inherit; font-size: 20px; font-weight: 600;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease; }
+.qc-btn.yes { background: var(--red-700); border-color: var(--red-700); color: #ffffff; }
+.qc-btn.yes:hover { background: var(--red-900); }
+.qc-btn.no:hover { border-color: var(--teal-300); background: var(--teal-50); }
+.qc-btn:active { transform: scale(0.97); }
+.qc-btn:focus-visible { outline: 3px solid var(--teal-600); outline-offset: 2px; }
 .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .sheet-actions:empty, .sheet-actions:has(> [hidden]:only-child) { display: none; }
 #loc-dlg { width: min(440px, 94vw); }

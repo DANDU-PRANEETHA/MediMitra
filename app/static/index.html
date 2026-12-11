@@ -72,6 +72,10 @@
       <div class="call-row" id="sos-calls"><p class="call">Call your local emergency number</p></div>
     </div>
     <div class="loc" id="loc">
+      <button class="chip sos-chip" id="btn-quick" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24"><path d="M12 3l9 16H3zM12 10v4M12 17h0"/></svg>
+        <span id="quick-label">Emergency check</span>
+      </button>
       <button class="chip" id="btn-loc" aria-label="Set your location for finding doctors" title="Your location, used to find nearby doctors">
         <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
         <span id="loc-label">Set location</span>
@@ -159,6 +163,13 @@
     </label>
     <p class="muted" id="country-note"></p>
     <div class="sheet-actions"><button class="text-btn" id="loc-clear" hidden>Clear location</button></div>
+  </dialog>
+
+  <dialog class="sheet quick" id="quick" aria-labelledby="quick-title">
+    <div class="sheet-head"><b id="quick-title">Quick emergency check</b><button class="icon-btn" id="quick-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p class="quick-step" id="quick-step"></p>
+    <div id="quick-body"></div>
+    <p class="quick-note" id="quick-note"></p>
   </dialog>
 
   <dialog class="sheet" id="summary-dlg" aria-label="Summary for your doctor">

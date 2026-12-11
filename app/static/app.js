@@ -556,6 +556,68 @@ function onOrb() {
   if (S.live) stopConversation(); else startConversation();
 }
 
+// ---------- quick emergency check ----------
+// Four yes/no questions in big buttons. The wording comes from /static/quickcheck.json and the numbers from the person's
+// region: nothing here needs the microphone, the model or any other request.
+const QC = { data: null, lastFocus: null };
+const QC_LOCAL = { en: "your local emergency number", te: "మీ స్థానిక అత్యవసర నంబర్", hi: "अपने स्थानीय आपातकालीन नंबर" };
+const qcLangs = () => S.lang === "en-IN" ? ["en"] : S.lang === "hi-IN" ? ["hi"] : S.lang === "te-IN" ? ["te"] : ["te", "en"];
+const qcFill = (s, l) => { const e = emergencyOf(region()); return s.replace("{num}", e ? e.number : QC_LOCAL[l]); };
+const qcLines = (node, cls) => qcLangs().map((l) => el("p", { class: cls, lang: l, text: qcFill(node[l], l) }));
+
+async function openQuick() {
+  if (S.live) stopConversation();
+  QC.lastFocus = document.activeElement;
+  if (!QC.data) {
+    try { const r = await fetch("/static/quickcheck.json", { credentials: "same-origin" }); QC.data = r.ok ? await r.json() : null; }
+    catch { QC.data = null; }
+  }
+  const d = $("quick");
+  if (!d.open) d.showModal();
+  d.addEventListener("close", () => { if (QC.lastFocus && QC.lastFocus.focus) QC.lastFocus.focus(); }, { once: true });
+  quickStep(0);
+}
+
+function quickCall() {  // only the emergency number: a mental-health line is not what someone needs in this moment
+  const e = emergencyOf(region());
+  return [e ? el("a", { class: "call", href: "tel:" + e.number, title: e.purpose }, "📞 " + e.number) :
+    el("p", { class: "call", text: "Call your local emergency number" })];
+}
+
+function quickStep(i) {
+  const d = QC.data, body = $("quick-body");
+  if (!d) {  // the file could not be loaded: still give the way to call
+    $("quick-title").textContent = "Emergency";
+    $("quick-step").textContent = ""; $("quick-note").textContent = "";
+    body.replaceChildren(el("p", { class: "quick-q", text: "If someone is in danger, call your emergency number now." }),
+      el("div", { class: "call-row" }, ...quickCall()));
+    return;
+  }
+  $("quick-title").textContent = qcLangs().map((l) => d.title[l]).join(" · ");
+  $("quick-note").textContent = qcLangs().map((l) => d.source_note[l])[0];
+  const q = d.questions[i];
+  if (!q) {  // all four answered "no"
+    $("quick-step").textContent = "";
+    body.replaceChildren(...qcLines(d.none_of_these, "quick-q"), el("div", { class: "call-row" }, ...quickCall()),
+      el("div", { class: "qc-actions single" }, el("button", { type: "button", class: "qc-btn", onclick: () => $("quick").close() },
+        ...qcLangs().map((l) => el("span", { lang: l, text: d.back[l] })))));
+    return;
+  }
+  $("quick-step").textContent = `${i + 1} / ${d.questions.length}`;
+  const yes = el("button", { type: "button", class: "qc-btn yes", onclick: () => quickYes(q) }, ...qcLangs().map((l) => el("span", { lang: l, text: d.yes[l] })));
+  const no = el("button", { type: "button", class: "qc-btn no", onclick: () => quickStep(i + 1) }, ...qcLangs().map((l) => el("span", { lang: l, text: d.no[l] })));
+  body.replaceChildren(...qcLines(q.ask, "quick-q"), el("div", { class: "qc-actions" }, yes, no));
+  yes.focus();
+}
+
+function quickYes(q) {
+  const d = QC.data;
+  $("quick-step").textContent = "";
+  $("quick-body").replaceChildren(el("div", { class: "quick-alert" }, ...qcLines(d.call_now, "quick-q strong")),
+    el("div", { class: "call-row" }, ...quickCall()), ...qcLines(q.first_aid, "quick-aid"));
+  $("quick-body").querySelector("a.call").focus();
+}
+
 // ---------- cards ----------
 function renderCards(r) {
   const box = $("cards"); box.replaceChildren();
@@ -896,6 +958,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     unlockPlayback(); $("typed").value = ""; await ensureAudio(); sendTurn({ text: t });
   });
   $("sos-close").addEventListener("click", hideSos);
+  $("btn-quick").addEventListener("click", openQuick);
+  $("quick-close").addEventListener("click", () => $("quick").close());
   $("btn-history").addEventListener("click", openHistory);
   $("btn-delete-all").addEventListener("click", deleteAll);
   $("btn-forget").addEventListener("click", forgetMe);
