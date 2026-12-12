@@ -6,6 +6,7 @@ The model answers health questions in short spoken sentences, asks one follow-up
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -31,6 +32,11 @@ HOW TO SPEAK
   Telugu SCRIPT (keeping common English words in English). Never write Telugu words in English letters,
   because the voice cannot pronounce romanised Telugu.
 - Speak like a caring health worker, not a textbook: 2 to 4 short sentences, at most about 60 words.
+- Begin EVERY reply with one line, LEVEL: emergency, LEVEL: urgent or LEVEL: routine, then your answer on the next
+  line. emergency = the person, or someone with them, may need help right now (trouble breathing, chest pain,
+  stroke signs, heavy bleeding, fits, poisoning, unconscious, a baby who is very unwell, danger of self-harm).
+  urgent = they should see a doctor today. routine = anything else. If unsure, choose the higher level. The line
+  is removed before the person hears you.
 - Plain text only. No markdown, no bullet symbols, no emojis, no headings, no URLs.
 - Write numbers as digits ("2 times a day", "5 days"). Use the distance unit given in the context note.
 - Ask at most ONE follow-up question per turn, and only when it changes your advice
@@ -126,6 +132,16 @@ ToolFn = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 class AgentReply:
     text: str
     tool_results: list[dict[str, Any]] = field(default_factory=list)
+    level: str | None = None  # the model's own urgency: emergency, urgent, routine, or None if it gave none
+
+
+_LEVEL = re.compile(r"^\s*\[?\s*level\s*[:=]\s*(emergency|urgent|routine)\s*\]?[ \t]*", re.IGNORECASE)
+
+
+def split_level(text: str) -> tuple[str | None, str]:
+    """Take the model's `LEVEL: ...` first line off its answer. No line, or an unknown word: the text is unchanged."""
+    m = _LEVEL.match(text)
+    return (m.group(1).lower(), text[m.end():].strip()) if m else (None, text)
 
 
 class HealthAgent:
@@ -153,7 +169,8 @@ class HealthAgent:
                 return await client.aio.models.generate_content(model=model, contents=contents, config=config)
             except Exception as e:  # SDK raises several error types; map below
                 last = e
-                log.warning("gemini %s failed: %s", model, str(e)[:300])
+                # The error text can echo the request, so it is not logged: its type and any HTTP status only.
+                log.warning("gemini %s failed: %s status=%s", model, type(e).__name__, getattr(e, "code", None))
                 msg = str(e).lower()
                 if isinstance(e, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
                     self._cooldown[model] = time.monotonic() + 60
@@ -209,10 +226,12 @@ class HealthAgent:
             resp = await self._generate(contents, config)
             calls = resp.function_calls or []
             if not calls:
-                text = (resp.text or "").strip()
+                level, text = split_level((resp.text or "").strip())
+                if not text and level == "emergency":  # the card still shows; the person must not get an error instead
+                    text = "This may be an emergency. Please call your local emergency number now."
                 if not text:
                     raise AgentError("The AI returned an empty answer. Please ask again.", 502)
-                return AgentReply(text=text, tool_results=tool_results)
+                return AgentReply(text=text, tool_results=tool_results, level=level)
             contents.append(resp.candidates[0].content)
             parts = []
             for call in calls:

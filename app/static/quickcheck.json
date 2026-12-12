@@ -1,0 +1,79 @@
+{
+  "title": {
+    "en": "Quick emergency check",
+    "te": "అత్యవసర త్వరిత పరీక్ష",
+    "hi": "आपातकालीन त्वरित जाँच"
+  },
+  "yes": { "en": "Yes", "te": "అవును", "hi": "हाँ" },
+  "no": { "en": "No", "te": "కాదు", "hi": "नहीं" },
+  "call_now": {
+    "en": "This may be an emergency. Call {num} now.",
+    "te": "ఇది అత్యవసరం కావచ్చు. వెంటనే {num} కు కాల్ చేయండి.",
+    "hi": "यह आपातकाल हो सकता है। अभी {num} पर कॉल करें।"
+  },
+  "none_of_these": {
+    "en": "None of these. If you are still worried, call {num} or go to the nearest hospital. You can also ask your question here.",
+    "te": "వీటిలో ఏదీ కాదు. ఇంకా ఆందోళనగా ఉంటే {num} కు కాల్ చేయండి లేదా దగ్గరలోని ఆసుపత్రికి వెళ్ళండి. మీ ప్రశ్నను ఇక్కడ కూడా అడగవచ్చు.",
+    "hi": "इनमें से कुछ नहीं। फिर भी चिंता हो तो {num} पर कॉल करें या नज़दीकी अस्पताल जाएँ। आप अपना सवाल यहाँ भी पूछ सकते हैं।"
+  },
+  "back": { "en": "Back", "te": "వెనక్కి", "hi": "वापस" },
+  "source_note": {
+    "en": "Based on the danger signs in India's NHSRC emergency triage guideline and the F-IMNCI child chart. This is not a diagnosis, and it has not yet been reviewed by a doctor.",
+    "te": "భారత NHSRC అత్యవసర ట్రయాజ్ మార్గదర్శకం, F-IMNCI పిల్లల చార్ట్ లోని ప్రమాద సంకేతాల ఆధారంగా. ఇది రోగ నిర్ధారణ కాదు, ఇంకా వైద్యుడు సమీక్షించలేదు.",
+    "hi": "भारत के NHSRC आपातकालीन ट्राइएज दिशानिर्देश और F-IMNCI बाल चार्ट के खतरे के संकेतों पर आधारित। यह निदान नहीं है और अभी किसी डॉक्टर ने इसकी समीक्षा नहीं की है।"
+  },
+  "questions": [
+    {
+      "id": "not_responding",
+      "ask": {
+        "en": "Is the person not waking up, or not answering when you call them?",
+        "te": "ఆ వ్యక్తి లేవడం లేదా, లేదా పిలిస్తే పలకడం లేదా?",
+        "hi": "क्या व्यक्ति जाग नहीं रहा, या बुलाने पर जवाब नहीं दे रहा?"
+      },
+      "first_aid": {
+        "en": "Do not give food or drink. If they are breathing, lay them on their side. If they fell or were hurt, do not move their neck.",
+        "te": "తిండి, నీళ్ళు ఏమీ ఇవ్వకండి. ఊపిరి తీసుకుంటుంటే ఒక పక్కకు తిప్పి పడుకోబెట్టండి. కింద పడినా, దెబ్బ తగిలినా మెడను కదపకండి.",
+        "hi": "खाना या पानी कुछ न दें। अगर साँस चल रही है तो उन्हें करवट पर लिटाएँ। गिरने या चोट लगने पर गर्दन न हिलाएँ।"
+      }
+    },
+    {
+      "id": "breathing",
+      "ask": {
+        "en": "Is the person struggling to breathe, or are the lips turning blue?",
+        "te": "ఊపిరి ఆడడం చాలా కష్టంగా ఉందా, లేదా పెదవులు నీలంగా మారుతున్నాయా?",
+        "hi": "क्या साँस लेने में बहुत तकलीफ़ है, या होंठ नीले पड़ रहे हैं?"
+      },
+      "first_aid": {
+        "en": "If they are awake, help them sit upright and loosen tight clothes. If they are not breathing at all, tell the emergency operator at once; they will guide you.",
+        "te": "మెలకువగా ఉంటే నిటారుగా కూర్చోబెట్టి, బిగుతు బట్టలు వదులు చేయండి. అసలు ఊపిరి తీసుకోకపోతే వెంటనే అత్యవసర ఆపరేటర్ కు చెప్పండి, వారు మీకు మార్గం చెబుతారు.",
+        "hi": "अगर वे जागे हैं तो सीधा बैठाएँ और तंग कपड़े ढीले करें। अगर साँस बिल्कुल नहीं चल रही तो तुरंत आपातकालीन ऑपरेटर को बताएँ, वे आपको बताएँगे क्या करना है।"
+      }
+    },
+    {
+      "id": "bleeding",
+      "ask": {
+        "en": "Is there heavy bleeding that will not stop, or are they vomiting or coughing up blood?",
+        "te": "రక్తం ఎక్కువగా పోతూ ఆగడం లేదా, లేదా రక్తం వాంతి చేసుకుంటున్నారా, రక్తం దగ్గుతున్నారా?",
+        "hi": "क्या बहुत खून बह रहा है जो रुक नहीं रहा, या खून की उल्टी या खाँसी हो रही है?"
+      },
+      "first_aid": {
+        "en": "Press firmly on the wound with a clean cloth and keep pressing. If the cloth soaks through, add more on top. Do not tie a tight band around the limb.",
+        "te": "శుభ్రమైన గుడ్డతో గాయంపై గట్టిగా నొక్కి పట్టుకోండి. గుడ్డ తడిస్తే దానిపైనే ఇంకొకటి వేయండి. కాలు లేదా చేతికి గట్టిగా కట్టు కట్టకండి.",
+        "hi": "साफ़ कपड़े से घाव को ज़ोर से दबाए रखें। कपड़ा भीग जाए तो उसके ऊपर और कपड़ा रखें। हाथ या पैर पर कसकर पट्टी न बाँधें।"
+      }
+    },
+    {
+      "id": "fit",
+      "ask": {
+        "en": "Is the person having a fit right now (shaking or stiff)?",
+        "te": "ఇప్పుడు ఫిట్స్ వస్తున్నాయా (వణకడం లేదా బిగుసుకుపోవడం)?",
+        "hi": "क्या अभी दौरे पड़ रहे हैं (काँपना या अकड़ना)?"
+      },
+      "first_aid": {
+        "en": "Do not hold them down or put anything in their mouth. Move hard things away. When the shaking stops, lay them on their side.",
+        "te": "వారిని గట్టిగా పట్టుకోకండి, నోట్లో ఏమీ పెట్టకండి. గట్టి వస్తువులను దూరంగా జరపండి. వణుకు ఆగాక ఒక పక్కకు తిప్పి పడుకోబెట్టండి.",
+        "hi": "उन्हें ज़ोर से पकड़ें नहीं और मुँह में कुछ न डालें। सख़्त चीज़ें दूर हटा दें। झटके रुकने पर करवट पर लिटाएँ।"
+      }
+    }
+  ]
+}

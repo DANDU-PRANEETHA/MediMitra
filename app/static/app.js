@@ -7,11 +7,14 @@ const DEBUG = new URLSearchParams(location.search).has("debug");
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 const S = {
-  sid: localGet("mm.sid"), lang: localGet("mm.lang") || "auto", live: false, state: "idle",
+  sid: localGet("mm.sid"), lang: localGet("mm.lang") || "auto", voice: localGet("mm.voice") === "male" ? "male" : "female", live: false, state: "idle",
   loc: null, place: localGet("mm.place") || "", country: localGet("mm.country") || "", regions: {}, radius: Number(localGet("mm.radius") || 25),
   ctx: null, stream: null, node: null, source: null, analyser: null, audioEl: null, elSource: null,
   vad: null, level: 0, busy: false, lastFrame: 0, watchdog: null, stopWait: null,
+  epoch: 0, abort: null, cancel: null,
 };
+// A request with no answer after SLOW_MS shows the call strip and can be cancelled; GIVE_UP_MS ends it.
+const SLOW_MS = 12000, GIVE_UP_MS = 60000, PATIENCE_MS = 5000;
 const STATUS = {
   idle: "Tap the circle and ask your health question",
   listening: "Listening… మాట్లాడండి",
@@ -53,6 +56,10 @@ function renderRegion() {
     line.append("Emergency? Call your local emergency number");
     sos.append(el("p", { class: "call sos", text: "Emergency? Call your local emergency number now" }));
   }
+  $("sos-calls").replaceChildren(...(e ?
+    [e, ...r.resources.filter((x) => x !== e)].map((x, i) =>
+      el("a", { class: "call" + (i ? " alt" : ""), href: "tel:" + x.number, title: x.purpose }, "📞 " + (i ? x.label : x.number))) :
+    [el("p", { class: "call", text: "Call your local emergency number" })]));
   const sel = $("loc-country"); if (sel) sel.value = r.code;
   $("country-note").textContent = r.configured ?
     `Emergency numbers for ${r.name}${S.countryWhy === "timezone" ? " (guessed from your device time zone – change if wrong)" : ""}.` :
@@ -93,11 +100,30 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+// Set a line of text and, when it has changed, let it fade in (class "fresh", restarted each time).
+// The language of a piece of text, from its script, so a screen reader speaks Telugu with a Telugu voice.
+function textLang(text) {
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te";
+  if (/[\u0900-\u097F]/.test(text)) return "hi";
+  return "en";
+}
+
+function swapText(id, text) {
+  const e = $(id);
+  if (e.textContent === text) return;
+  e.textContent = text;
+  e.setAttribute("lang", textLang(text));
+  e.classList.remove("fresh");
+  if (text) { void e.offsetWidth; e.classList.add("fresh"); }
+}
+
+const BUZZ = { listening: 12, speaking: 8, emergency: [60, 40, 60] };
 function setState(st, statusText) {
+  if (st !== S.state && BUZZ[st] && navigator.vibrate && !matchMedia("(prefers-reduced-motion: reduce)").matches) navigator.vibrate(BUZZ[st]);
   S.state = st;
   document.body.dataset.state = st;
   document.body.classList.toggle("live", S.live);
-  $("status").textContent = statusText || STATUS[st];
+  swapText("status", statusText || STATUS[st]);
   $("talk-label").textContent = S.live ? "Stop" : "Talk";
   $("orb").setAttribute("aria-label", S.live ? (st === "speaking" ? "Interrupt" : "Stop conversation") : "Tap to talk");
 }
@@ -208,7 +234,7 @@ function onFrame(f) {
     if (v.voiced > VAD.startAfter) { v.inSpeech = true; v.chunks = v.pre.slice(); v.heard = 0; return; }
     const waited = (performance.now() - v.started) / 1000;
     if (waited > VAD.pauseAfter) pauseConversation("Paused – tap the circle when you are ready to talk.");
-    else if (waited > VAD.nudgeAfter && !v.nudged) { v.nudged = true; $("status").textContent = "Still listening… take your time"; }
+    else if (waited > VAD.nudgeAfter && !v.nudged) { v.nudged = true; swapText("status", "Still listening… take your time"); }
     return;
   }
   v.chunks.push(f); v.heard += dt;
@@ -264,23 +290,70 @@ function encodeWav(chunks, inRate, outRate) {
   return new Blob([buf], { type: "audio/wav" });
 }
 
+// ---------- call strip (a slow or failed request must never leave someone without a number) ----------
+function showSos(lead) {
+  $("sos-text").textContent = `${lead} If this is urgent, don't wait – call now.`;
+  $("sos-strip").hidden = false;
+}
+const hideSos = () => { $("sos-strip").hidden = true; };
+
 // ---------- conversation ----------
 async function api(path, opts = {}) {
   const headers = { "X-MediMitra": "1", ...(opts.headers || {}) };  // CSRF guard: only this page sends it
-  const r = await fetch(path, { credentials: "same-origin", ...opts, headers });
-  let data = null; try { data = await r.json(); } catch { /* non-JSON */ }
+  let r;
+  try { r = await fetch(path, { credentials: "same-origin", ...opts, headers }); }
+  catch (e) { if (e.name === "AbortError") throw e; throw new Error("Cannot connect to MediMitra."); }
+  let data = null; try { data = await r.json(); } catch (e) { if (e.name === "AbortError") throw e; /* non-JSON */ }
   if (r.status === 403 && data && data.detail === "consent_required") {
     showConsent();
     const e = new Error("Please read and accept the notice first."); e.status = 403; throw e;
   }
   if (!r.ok) { const e = new Error((data && data.detail) || `Request failed (${r.status})`); e.status = r.status; throw e; }
+  if (data === null) throw new Error("MediMitra sent a reply that could not be read.");
   return data;
 }
 
-async function ensureSession() {
+function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
+
+// Abandon whatever is in flight: its answer, audio or error must not appear after this.
+function newTurn() {
+  if (S.abort) S.abort.abort();
+  S.abort = S.cancel = null; S.busy = false;
+  return ++S.epoch;
+}
+
+// Run a request the person is waiting for, with the slow warning, the cancel tap and the final time limit.
+async function watched(request) {
+  const ctl = new AbortController();
+  let cancelled = false;
+  const slow = setTimeout(() => {
+    if (S.abort !== ctl) return;
+    S.cancel = () => { cancelled = true; ctl.abort(); };
+    showSos("Still working.");
+    swapText("status", "Still working… tap the circle to cancel");
+    $("orb").setAttribute("aria-label", "Cancel");
+  }, SLOW_MS);
+  const giveUp = setTimeout(() => ctl.abort(), GIVE_UP_MS);
+  // Plain reassurance, not a progress report: the server does not say which stage it is in.
+  const patience = setTimeout(() => {
+    if (S.abort === ctl && !S.cancel && $("status").textContent === STATUS.thinking) swapText("status", "Still thinking… one moment");
+  }, PATIENCE_MS);
+  S.abort = ctl;
+  try { return await request(ctl.signal); }
+  catch (e) {
+    if (e.name !== "AbortError") throw e;
+    const err = new Error(cancelled ? "Cancelled." : "MediMitra took too long to answer."); err.gaveUp = true; throw err;
+  } finally {
+    clearTimeout(slow); clearTimeout(giveUp); clearTimeout(patience);
+    if (S.abort === ctl) S.abort = S.cancel = null;
+  }
+}
+
+// `speak: false` when a question is already waiting, so no greeting audio is made first.
+async function ensureSession({ speak = true, signal } = {}) {
   if (S.sid) return null;
   const s = await api("/api/session", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ language: S.lang }) });
+    body: JSON.stringify({ language: S.lang, speak, voice: S.voice }), signal });
   setSid(s.session_id);
   return s;
 }
@@ -298,26 +371,35 @@ async function listen() {
 }
 
 async function startConversation() {
+  const turn = newTurn(); stopPlayback();
   await ensureAudio();
   S.live = true; setState("thinking", "Connecting…");
   try {
-    const s = await ensureSession();
+    const s = await watched((signal) => ensureSession({ signal }));
+    if (turn !== S.epoch) return;
+    hideSos();
     if (s) {
-      $("cap-you").textContent = ""; $("cap-mitra").textContent = s.greeting;
+      swapText("cap-you", ""); swapText("cap-mitra", s.greeting);
       await speakReply(s);
+      if (turn !== S.epoch) return;
     }
     await listen();
-  } catch (e) { S.live = false; setState("idle"); toast(e.message); orbError(); }
+  } catch (e) {
+    if (turn !== S.epoch) return;
+    S.live = false; setState("idle"); toast(e.message); orbError();
+    if (e.status !== 403) showSos("Could not connect.");
+  }
 }
 
 function stopConversation() {
   clearInterval(S.watchdog);
+  newTurn();
   S.live = false; S.vad = null; stopPlayback(); stopMic(); setState("idle");
 }
 
 function buildForm(extra) {
   const fd = new FormData();
-  fd.append("session_id", S.sid); fd.append("language", S.lang); fd.append("radius_km", String(S.radius));
+  fd.append("session_id", S.sid); fd.append("language", S.lang); fd.append("voice", S.voice); fd.append("radius_km", String(S.radius));
   fd.append("country", region().code);
   if (S.loc) { fd.append("lat", S.loc.lat); fd.append("lng", S.loc.lng); } else if (S.place) fd.append("place", S.place);
   for (const [k, v] of Object.entries(extra)) fd.append(k, ...v);
@@ -326,34 +408,101 @@ function buildForm(extra) {
 
 async function sendTurn({ audio, text }) {
   if (S.busy) return;
+  const turn = newTurn(); stopPlayback();
   S.busy = true; setState("thinking");
+  const extra = audio ? { audio: [audio, "speech.wav"] } : { text: [text] };
+  let r;
   try {
-    await ensureSession();
-    const extra = audio ? { audio: [audio, "speech.wav"] } : { text: [text] };
-    let r;
-    try { r = await api("/api/turn", { method: "POST", body: buildForm(extra) }); }
-    catch (e) {
-      if (e.status !== 404) throw e;
-      setSid(null); await ensureSession(); r = await api("/api/turn", { method: "POST", body: buildForm(extra) });
-    }
-    $("cap-you").textContent = r.transcript;
-    $("cap-mitra").textContent = r.reply;
-    renderCards(r);
-    S.busy = false;
-    if (r.emergency) { S.live = false; stopMic(); }
-    await speakReply(r, r.emergency ? "emergency" : "speaking");
-    if (r.emergency) { setState("emergency"); return; }
-    if (S.live) await listen(); else setState("idle", "Tap the circle to ask another question");
+    r = await watched(async (signal) => {
+      const post = () => api("/api/turn", { method: "POST", body: buildForm(extra), signal });
+      await ensureSession({ speak: false, signal });
+      try { return await post(); }
+      catch (e) {
+        if (e.status !== 404) throw e;
+        setSid(null); await ensureSession({ speak: false, signal }); return post();
+      }
+    });
   } catch (e) {
+    if (turn !== S.epoch) return;
     S.busy = false;
     toast(e.message); orbError();
-    if (S.live && ![403, 413, 429, 503].includes(e.status)) await listen(); else { S.live = false; stopMic(); setState("idle"); }
+    if (e.status === 403) hideSos(); else showSos("No answer from MediMitra.");
+    if (S.live && !e.gaveUp && ![403, 413, 429, 503].includes(e.status)) await listen();
+    else { S.live = false; stopMic(); setState("idle"); }
+    return;
   }
+  if (turn !== S.epoch) return;
+  S.busy = false;
+  await showReply(r, turn);
+}
+
+// Typed while another answer is pending. The server still answers a typed emergency and turns anything else away,
+// in which case the text stays in the box.
+async function sendWhileBusy(text) {
+  showSos("Still waiting for the last answer.");
+  if (!S.sid) return;
+  let r;
+  try { r = await api("/api/turn", { method: "POST", body: buildForm({ text: [text] }), signal: abortAfter(GIVE_UP_MS) }); }
+  catch { return; }
+  if ($("typed").value.trim() === text) $("typed").value = "";
+  await showReply(r, newTurn());
+}
+
+async function showReply(r, turn) {
+  hideSos();
+  swapText("cap-you", r.transcript);
+  swapText("cap-mitra", r.reply);
+  const card = renderCards(r);
+  if (r.emergency) {
+    // The numbers are on screen before anything else is requested; voice and hospitals follow on their own.
+    S.live = false; stopMic(); setState("emergency");
+    if (r.emergency.find_hospitals) addHospitals(card);
+    if (r.emergency.speak) speakEmergency(r.reply, turn); else speakReply(r, "emergency");
+    return;
+  }
+  await speakReply(r);
+  if (turn !== S.epoch) return;
+  if (S.live) await listen(); else setState("idle", "Tap the circle to ask another question");
+}
+
+async function speakEmergency(text, turn) {
+  let ok = false;
+  try {
+    const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", signal: abortAfter(15000),
+      headers: { "X-MediMitra": "1", "Content-Type": "application/json" }, body: JSON.stringify({ text, voice: S.voice }) });
+    if (!res.ok) throw new Error("no audio");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (turn !== S.epoch) return;
+    ok = await playBytes(bytes, "audio/mpeg", "emergency");
+  } catch { /* the written message is already on screen */ }
+  if (turn !== S.epoch) return;
+  // No toast here: the emergency card and its call button are on screen and nothing should sit over them.
+  setState("emergency");
+}
+
+// Added under the emergency card, never replacing it. Dropped if the card has left the screen.
+async function addHospitals(card) {
+  const wait = el("p", { class: "src", text: "Looking for hospitals nearby…" });
+  card.after(wait);
+  const where = S.loc ? { lat: Number(S.loc.lat), lng: Number(S.loc.lng) } : { place: S.place };
+  let found;
+  try {
+    found = doctorCard(await api("/api/doctors", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ specialty: "hospital emergency", radius_km: 20, country: region().code, ...where }),
+      signal: abortAfter(30000) }));
+  } catch {
+    const q = "emergency hospital near " + (!S.loc && S.place ? S.place : "me");
+    found = el("div", { class: "card" },
+      el("p", { class: "sub", text: "Could not load nearby hospitals. Call first, or search the map." }),
+      el("a", { class: "pill go", target: "_blank", rel: "noopener",
+        href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q) }, "Search Google Maps"));
+  }
+  if (wait.isConnected) wait.replaceWith(found);
 }
 
 async function speakReply(r, st = "speaking") {
   if (!r.audio_b64) {
-    if (r.voice_problem) toast("Voice is unavailable right now, so the answer is shown as text.");
+    if (r.voice_problem && !r.emergency) toast("Voice is unavailable right now, so the answer is shown as text.");  // never over the emergency card
     if (st === "emergency") setState("emergency");
     return;
   }
@@ -367,9 +516,10 @@ function stopPlayback() {
   if (S.stopWait) { const f = S.stopWait; S.stopWait = null; f(); }
 }
 
-async function play(b64, mime, st) {
+const play = (b64, mime, st) => playBytes(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), mime, st);
+
+async function playBytes(bytes, mime, st) {
   await ensureAudio(); stopPlayback();
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   // On iPhone, an open microphone routes sound to the quiet earpiece; release it while the answer plays.
   if (IOS) stopMic();
   setState(st, st === "emergency" ? STATUS.emergency : undefined);
@@ -410,8 +560,70 @@ async function playWithWebAudio(bytes) {
 function onOrb() {
   unlockPlayback();
   if (S.state === "speaking") { stopPlayback(); return; }
-  if (S.state === "thinking") return;
+  if (S.state === "thinking") { if (S.cancel) S.cancel(); return; }  // cancel only once it is clearly slow
   if (S.live) stopConversation(); else startConversation();
+}
+
+// ---------- quick emergency check ----------
+// Four yes/no questions in big buttons. The wording comes from /static/quickcheck.json and the numbers from the person's
+// region: nothing here needs the microphone, the model or any other request.
+const QC = { data: null, lastFocus: null };
+const QC_LOCAL = { en: "your local emergency number", te: "మీ స్థానిక అత్యవసర నంబర్", hi: "अपने स्थानीय आपातकालीन नंबर" };
+const qcLangs = () => S.lang === "en-IN" ? ["en"] : S.lang === "hi-IN" ? ["hi"] : S.lang === "te-IN" ? ["te"] : ["te", "en"];
+const qcFill = (s, l) => { const e = emergencyOf(region()); return s.replace("{num}", e ? e.number : QC_LOCAL[l]); };
+const qcLines = (node, cls) => qcLangs().map((l) => el("p", { class: cls, lang: l, text: qcFill(node[l], l) }));
+
+async function openQuick() {
+  if (S.live) stopConversation();
+  QC.lastFocus = document.activeElement;
+  if (!QC.data) {
+    try { const r = await fetch("/static/quickcheck.json", { credentials: "same-origin" }); QC.data = r.ok ? await r.json() : null; }
+    catch { QC.data = null; }
+  }
+  const d = $("quick");
+  if (!d.open) d.showModal();
+  d.addEventListener("close", () => { if (QC.lastFocus && QC.lastFocus.focus) QC.lastFocus.focus(); }, { once: true });
+  quickStep(0);
+}
+
+function quickCall() {  // only the emergency number: a mental-health line is not what someone needs in this moment
+  const e = emergencyOf(region());
+  return [e ? el("a", { class: "call", href: "tel:" + e.number, title: e.purpose }, "📞 " + e.number) :
+    el("p", { class: "call", text: "Call your local emergency number" })];
+}
+
+function quickStep(i) {
+  const d = QC.data, body = $("quick-body");
+  if (!d) {  // the file could not be loaded: still give the way to call
+    $("quick-title").textContent = "Emergency";
+    $("quick-step").textContent = ""; $("quick-note").textContent = "";
+    body.replaceChildren(el("p", { class: "quick-q", text: "If someone is in danger, call your emergency number now." }),
+      el("div", { class: "call-row" }, ...quickCall()));
+    return;
+  }
+  $("quick-title").textContent = qcLangs().map((l) => d.title[l]).join(" · ");
+  $("quick-note").textContent = qcLangs().map((l) => d.source_note[l])[0];
+  const q = d.questions[i];
+  if (!q) {  // all four answered "no"
+    $("quick-step").textContent = "";
+    body.replaceChildren(...qcLines(d.none_of_these, "quick-q"), el("div", { class: "call-row" }, ...quickCall()),
+      el("div", { class: "qc-actions single" }, el("button", { type: "button", class: "qc-btn", onclick: () => $("quick").close() },
+        ...qcLangs().map((l) => el("span", { lang: l, text: d.back[l] })))));
+    return;
+  }
+  $("quick-step").textContent = `${i + 1} / ${d.questions.length}`;
+  const yes = el("button", { type: "button", class: "qc-btn yes", onclick: () => quickYes(q) }, ...qcLangs().map((l) => el("span", { lang: l, text: d.yes[l] })));
+  const no = el("button", { type: "button", class: "qc-btn no", onclick: () => quickStep(i + 1) }, ...qcLangs().map((l) => el("span", { lang: l, text: d.no[l] })));
+  body.replaceChildren(...qcLines(q.ask, "quick-q"), el("div", { class: "qc-actions" }, yes, no));
+  yes.focus();
+}
+
+function quickYes(q) {
+  const d = QC.data;
+  $("quick-step").textContent = "";
+  $("quick-body").replaceChildren(el("div", { class: "quick-alert" }, ...qcLines(d.call_now, "quick-q strong")),
+    el("div", { class: "call-row" }, ...quickCall()), ...qcLines(q.first_aid, "quick-aid"));
+  $("quick-body").querySelector("a.call").focus();
 }
 
 // ---------- cards ----------
@@ -428,7 +640,9 @@ function renderCards(r) {
   }
   if (r.doctors) box.append(doctorCard(r.doctors));
   document.body.classList.toggle("compact", box.children.length > 0);
-  if (r.emergency) requestAnimationFrame(() => box.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  // Jump, do not glide: the call buttons must be on screen at once.
+  if (r.emergency) requestAnimationFrame(() => box.firstElementChild.scrollIntoView({ behavior: "instant", block: "nearest" }));
+  return box.firstElementChild;
 }
 
 const RADII = [10, 25, 50, 100];
@@ -600,8 +814,8 @@ function continueChat(id) {
   const turns = S.viewTurns || [];
   const lastUser = [...turns].reverse().find((t) => t.role === "user");
   const lastBot = [...turns].reverse().find((t) => t.role === "assistant");
-  $("cap-you").textContent = lastUser ? lastUser.text : "";
-  $("cap-mitra").textContent = lastBot ? lastBot.text : "";
+  swapText("cap-you", lastUser ? lastUser.text : "");
+  swapText("cap-mitra", lastBot ? lastBot.text : "");
   $("cards").replaceChildren(); document.body.classList.remove("compact");
   $("drawer").hidden = true;
   setState("idle", "Tap the circle to continue this conversation");
@@ -702,7 +916,9 @@ function showPrivacy() {
 }
 
 function resetScreen() {
-  setSid(null); $("cap-you").textContent = ""; $("cap-mitra").textContent = "";
+  newTurn(); hideSos();
+  if (S.state === "thinking") { S.live = false; stopMic(); setState("idle"); }
+  setSid(null); swapText("cap-you", ""); swapText("cap-mitra", "");
   $("cards").replaceChildren(); document.body.classList.remove("compact");
 }
 
@@ -728,14 +944,21 @@ async function openSummary() {
 }
 
 // ---------- wiring ----------
+// Leaving the page while the microphone is open stops it: nothing should keep listening in the background.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && S.state === "listening") stopConversation();
+});
+
 document.addEventListener("DOMContentLoaded", async () => {
   $("lang").value = S.lang;
+  $("voice").value = S.voice;
   const regionsReady = loadRegions();
   $("loc-country").addEventListener("change", (e) => { setCountry(e.target.value, "manual"); });
   renderLoc();
   $("orb").addEventListener("click", onOrb);
   $("btn-talk").addEventListener("click", onOrb);
   $("lang").addEventListener("change", (e) => { S.lang = e.target.value; localSet("mm.lang", S.lang); });
+  $("voice").addEventListener("change", (e) => { S.voice = e.target.value === "male" ? "male" : "female"; localSet("mm.voice", S.voice); });
   $("btn-loc").addEventListener("click", openLocation);
   $("loc-gps").addEventListener("click", useGps);
   $("loc-form").addEventListener("submit", saveTown);
@@ -744,8 +967,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("btn-type").addEventListener("click", () => { const f = $("typebar"); f.hidden = !f.hidden; if (!f.hidden) $("typed").focus(); });
   $("typebar").addEventListener("submit", async (e) => {
     e.preventDefault(); const t = $("typed").value.trim(); if (!t) return;
+    if (S.busy) { sendWhileBusy(t); return; }
     unlockPlayback(); $("typed").value = ""; await ensureAudio(); sendTurn({ text: t });
   });
+  $("sos-close").addEventListener("click", hideSos);
+  $("btn-quick").addEventListener("click", openQuick);
+  $("quick-close").addEventListener("click", () => $("quick").close());
   $("btn-history").addEventListener("click", openHistory);
   $("btn-delete-all").addEventListener("click", deleteAll);
   $("btn-forget").addEventListener("click", forgetMe);
@@ -774,6 +1001,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     try { await navigator.clipboard.writeText($("summary-body").innerText); toast("Summary copied."); } catch { toast("Copy is not allowed here."); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("drawer").hidden = true; });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  if (matchMedia("(hover: hover)").matches) {
+    const orb = $("orb");
+    document.addEventListener("pointermove", (e) => {
+      if (calm.matches) return;
+      const r = orb.getBoundingClientRect(), dx = (e.clientX - (r.left + r.width / 2)) / innerWidth, dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
+      orb.style.setProperty("--tx", (dx * 14).toFixed(1) + "px"); orb.style.setProperty("--ty", (dy * 14).toFixed(1) + "px");
+    }, { passive: true });
+  }
+  document.querySelector(".stage").addEventListener("scroll", (e) => document.body.classList.toggle("scrolled", e.target.scrollTop > 4), { passive: true });
   setState("idle", S.sid ? "Tap the circle to continue, or open your conversations" : undefined);
   if (DEBUG) $("hint").textContent = "Debug mode: microphone levels show here while listening.";
   const me = await refreshMe();
