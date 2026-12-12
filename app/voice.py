@@ -1,4 +1,5 @@
 """Sarvam AI speech-to-text (Saaras) and text-to-speech (Bulbul). Audio is processed in memory only."""
+import asyncio
 import base64
 import re
 from dataclasses import dataclass
@@ -61,7 +62,23 @@ def _clean_for_speech(text: str) -> str:
 class SarvamVoice:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self.s = settings
-        self._client = client
+        self._client = client  # injected (tests)
+        self._own: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        """One connection pool for every call, so each does not pay for a new TLS handshake. A client belongs to the
+        event loop that made it, so a different loop (tests, a restarted worker) gets its own."""
+        if self._client is not None:
+            return self._client
+        loop = asyncio.get_running_loop()
+        if self._own is None or self._own[0] is not loop:
+            self._own = (loop, httpx.AsyncClient(timeout=30))
+        return self._own[1]
+
+    async def aclose(self) -> None:
+        if self._own is not None and self._own[0] is asyncio.get_running_loop():
+            await self._own[1].aclose()
+        self._own = None
 
     async def _post(self, path: str, **kw) -> httpx.Response:
         if not key_ok(self.s.sarvam_api_key):
@@ -69,11 +86,7 @@ class SarvamVoice:
         headers = {"api-subscription-key": self.s.sarvam_api_key, **kw.pop("headers", {})}
         url = self.s.sarvam_base_url.rstrip("/") + path
         try:
-            if self._client is not None:
-                r = await self._client.post(url, headers=headers, **kw)
-            else:
-                async with httpx.AsyncClient(timeout=30) as c:
-                    r = await c.post(url, headers=headers, **kw)
+            r = await self._http().post(url, headers=headers, **kw)
         except httpx.TimeoutException as e:
             raise VoiceError("The voice service took too long. Please try again.", 504) from e
         except httpx.HTTPError as e:
@@ -85,6 +98,15 @@ class SarvamVoice:
         if r.status_code >= 400:
             raise VoiceError(f"Voice service error ({r.status_code}).", 502)
         return r
+
+    async def _stt(self, files: dict, data: dict) -> httpx.Response:
+        """One retry, only when no connection was made: a request that was sent may already have been billed."""
+        try:
+            return await self._post("/speech-to-text", files=files, data=data)
+        except VoiceError as e:
+            if not isinstance(e.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                raise
+            return await self._post("/speech-to-text", files=files, data=data)
 
     async def transcribe(self, audio: bytes, content_type: str, language: str) -> Transcript:
         if not audio:
@@ -102,20 +124,24 @@ class SarvamVoice:
             data.update(language_code=language, mode="transcribe")
         else:
             data.update(mode="codemix")
-        r = await self._post("/speech-to-text", files={"file": (f"speech.{ext}", audio, ctype)}, data=data)
+        try:
+            r = await asyncio.wait_for(self._stt({"file": (f"speech.{ext}", audio, ctype)}, data),
+                                       timeout=self.s.stt_timeout_s)
+        except TimeoutError as e:
+            raise VoiceError("The voice service took too long. Please try again.", 504) from e
         body = r.json()
         text = str(body.get("transcript") or "").strip()
         if not text:
             raise VoiceError("I could not catch that. Please speak again a little closer to the phone.", 422)
         return Transcript(text=text, language=body.get("language_code") or detect_language(text))
 
-    async def speak(self, text: str, language: str | None = None) -> bytes:
+    async def speak(self, text: str, language: str | None = None, voice: str | None = None) -> bytes:
         text = _clean_for_speech(text)[:2400]
         if not text:
             raise VoiceError("Nothing to say.", 400)
         lang = language or detect_language(text)
-        speaker = {"te-IN": self.s.sarvam_speaker_te, "en-IN": self.s.sarvam_speaker_en,
-                   "hi-IN": self.s.sarvam_speaker_hi}.get(lang, "")
+        telugu = self.s.sarvam_speaker_te_male if voice == "male" else self.s.sarvam_speaker_te  # nothing else passes
+        speaker = {"te-IN": telugu, "en-IN": self.s.sarvam_speaker_en, "hi-IN": self.s.sarvam_speaker_hi}.get(lang, "")
         body: dict[str, object] = {"text": text, "language_code": lang, "model": self.s.sarvam_tts_model,
                                    "pace": self.s.tts_pace, "enable_preprocessing": True,
                                    "speech_sample_rate": 24000, "output_audio_codec": "mp3"}

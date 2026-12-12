@@ -3,11 +3,14 @@ import asyncio
 import base64
 import hashlib
 import logging
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -21,7 +24,7 @@ from app.languages import UI_CODES, table as language_table
 from app.limits import RateLimiter
 from app.readiness import blockers, production_ready
 from app.regions import LISTINGS_NOTE, all_regions, get_region
-from app.safety import check_patient_text
+from app.safety import check_patient_text, reply_demands_urgent_action, urgent_line
 from app.store import Store
 from app.voice import SarvamVoice, VoiceError, detect_language, wav_seconds
 
@@ -46,13 +49,31 @@ NOT_READY = {
     "te-IN": "క్షమించండి, ఇప్పుడు నేను సమాధానం ఇవ్వలేకపోతున్నాను. కొద్దిసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి.",
     "en-IN": "Sorry, I cannot answer right now. Please try again in a little while.",
 }
+TOO_MANY = "Too many requests. Please wait a few minutes and try again."
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SMALL_BODY = 64 * 1024
+MAX_CHECKED_CHARS = 10_000  # typed text the emergency check reads; the AI and the saved copy keep the first 2,000
 
 
 def anon(value: str) -> str:
     """Short one-way tag for logs (abuse monitoring without storing IPs)."""
     return hashlib.sha256(value.encode()).hexdigest()[:10]
+
+
+def reply_language(chosen: str, heard: str | None = None) -> str:
+    """Language for a fixed server message: the person's choice, else what was heard, else English."""
+    return {"te-IN": "te-IN", "mix": "te-IN", "hi-IN": "hi-IN", "en-IN": "en-IN"}.get(
+        chosen, heard if heard in ("te-IN", "hi-IN", "en-IN") else "en-IN")
+
+
+def with_guidance(request: Request, detail: str) -> str:
+    """Append the "if this is urgent" line that /api/turn leaves on the request."""
+    return f"{detail} {getattr(request.state, 'urgent', '')}".strip()
+
+
+MAP_DOWN = "The map service could not be reached. Try again shortly."
+MAP_ERRORS = (httpx.HTTPError, ValueError, KeyError)
+RECENT_TURNS = 6  # an emergency card stays for about three more exchanges
 
 
 class Services:
@@ -70,7 +91,13 @@ class Services:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="MediMitra Voice", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+        yield
+        await app.state.services.voice.aclose()
+
+    app = FastAPI(title="MediMitra Voice", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
     app.state.services = Services(settings)
     for b in blockers(settings):
         log.warning("NOT production-ready: %s", b)
@@ -114,9 +141,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
         if path == "/" or path.startswith("/static"):
+            # Revalidate every time: a cached older script would not match what the server now expects of the page.
+            resp.headers["Cache-Control"] = "no-cache"
             resp.headers["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' data:; media-src 'self' data: blob:; "
-                "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+                "style-src 'self'; font-src 'self'; "
                 "connect-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'")
         if request.url.scheme == "https":
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -139,32 +168,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(403, "consent_required")
         return dev
 
+    def within_limit(s: Services, request: Request, bucket: str) -> bool:
+        client = request.client.host if request.client else "unknown"
+        if s.limiter.allow(bucket, client):
+            return True
+        log.warning("rate limit hit: bucket=%s client=%s", bucket, anon(client))
+        return False
+
     def limit(bucket: str):  # type: ignore[no-untyped-def]
         def check(request: Request, s: Services = Depends(svc)) -> None:
-            client = request.client.host if request.client else "unknown"
-            if not s.limiter.allow(bucket, client):
-                log.warning("rate limit hit: bucket=%s client=%s", bucket, anon(client))
-                raise HTTPException(429, "Too many requests. Please wait a few minutes and try again.")
+            if not within_limit(s, request, bucket):
+                raise HTTPException(429, TOO_MANY)
         return Depends(check)
 
     @app.exception_handler(VoiceError)
     async def voice_err(request: Request, e: VoiceError) -> JSONResponse:
         log.warning("voice error on %s: %s (%s)", request.url.path, e, e.status)
-        return JSONResponse({"detail": str(e)}, status_code=e.status)
+        return JSONResponse({"detail": with_guidance(request, str(e))}, status_code=e.status)
 
     @app.exception_handler(AgentError)
-    async def agent_err(_: Request, e: AgentError) -> JSONResponse:
-        return JSONResponse({"detail": str(e)}, status_code=e.status)
+    async def agent_err(request: Request, e: AgentError) -> JSONResponse:
+        return JSONResponse({"detail": with_guidance(request, str(e))}, status_code=e.status)
 
-    async def tts(s: Services, text: str, lang: str | None = None) -> tuple[str | None, str | None]:
+    @app.exception_handler(Exception)
+    async def unexpected_err(request: Request, e: Exception) -> JSONResponse:
+        log.error("unexpected error on %s: %s", request.url.path, type(e).__name__)  # the type only, never the content
+        return JSONResponse({"detail": with_guidance(request, "Something went wrong on our side. Please try again.")},
+                            status_code=500, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @app.exception_handler(HTTPException)
+    async def http_err(request: Request, e: HTTPException) -> Response:
+        if e.status_code in (429, 503):  # turned away by a limit or a busy server
+            e = HTTPException(e.status_code, with_guidance(request, e.detail), e.headers)
+        return await http_exception_handler(request, e)
+
+    def pick_voice(voice: str) -> dict[str, str]:
+        """The voice choice as keyword arguments: only "male" or "female" are accepted, anything else means none."""
+        return {"voice": voice} if voice in ("male", "female") else {}
+
+    async def tts(s: Services, text: str, lang: str | None = None, voice: str = "") -> tuple[str | None, str | None]:
         """Returns (audio_b64, problem). On failure the UI shows the text and says the voice is unavailable."""
         if not s.settings.voice_ready:
             return None, "Voice is not set up on this server."
         try:
-            return base64.b64encode(await s.voice.speak(text, lang)).decode(), None
+            return base64.b64encode(await s.voice.speak(text, lang, **pick_voice(voice))).decode(), None
         except VoiceError as e:
             log.warning("tts failed (%s): %s", lang, e)
             return None, str(e)
+        except Exception as e:  # an odd provider reply must not cost the person the written answer
+            log.warning("tts failed (%s): %s", lang, type(e).__name__)
+            return None, "Voice is unavailable right now."
 
     # ---------- status, identity, consent, recovery ----------
     @app.get("/api/status")
@@ -182,8 +235,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"regions": all_regions()}
 
     class LocateIn(BaseModel):
-        lat: float | None = None
-        lng: float | None = None
+        lat: float | None = Field(default=None, ge=-90, le=90)
+        lng: float | None = Field(default=None, ge=-180, le=180)
         query: str | None = Field(default=None, max_length=120)
         country: str = Field(default="", max_length=4)
 
@@ -283,6 +336,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- conversations ----------
     class SessionIn(BaseModel):
         language: str = "auto"
+        speak: bool = True  # False when a question is already waiting: no greeting audio to make or wait for
+        voice: str = ""  # "female" or "male"; anything else is ignored
 
     @app.post("/api/session")
     async def new_session(body: SessionIn, s: Services = Depends(svc), dev: str = Depends(consented),
@@ -291,7 +346,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sid = s.store.create(lang, dev)
         greeting = GREETING[lang]
         s.store.add(sid, "assistant", greeting, "greeting")
-        audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None)
+        audio, problem = None, None
+        if body.speak:
+            audio, problem = await tts(s, greeting, "en-IN" if lang == "en-IN" else None, body.voice)
         return {"session_id": sid, "language": lang, "greeting": greeting,
                 "audio_b64": audio, "audio_mime": "audio/mpeg", "voice_problem": problem}
 
@@ -331,6 +388,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- one conversational turn ----------
     @app.post("/api/turn")
     async def turn(
+        request: Request,
         session_id: str = Form(...),
         language: str = Form("auto"),
         text: str | None = Form(None),
@@ -339,16 +397,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         place: str | None = Form(None, max_length=120),
         radius_km: int = Form(25),
         country: str = Form("", max_length=4),
+        voice: str = Form(""),
         audio: UploadFile | None = File(None),
         s: Services = Depends(svc),
         dev: str = Depends(consented),
-        _: None = limit("turn"),
     ) -> dict[str, Any]:
+        request.state.urgent = urgent_line(reply_language(language), get_region(country))
+        # The rate limit is applied here, not as a dependency, so that a used-up limit cannot block a typed emergency.
+        allowed = within_limit(s, request, "turn")
         known = s.store.owned(session_id, dev) or (
-            s.settings.resume_sessions and not s.store.exists(session_id) and s.store.resume(session_id, language, dev))
+            allowed and s.settings.resume_sessions and not s.store.exists(session_id)
+            and s.store.resume(session_id, language, dev))
         if not known:
+            if not allowed:
+                raise HTTPException(429, TOO_MANY)
             raise HTTPException(404, "Session not found. Please start again.")
-        if s.store.count(session_id) >= s.settings.max_turns_per_session:
+        full = s.store.count(session_id) >= s.settings.max_turns_per_session
+        # A typed emergency skips the caps and the queue. Over a limit it is still answered, but nothing is saved and no
+        # paid service is called. Speech cannot be checked before it is transcribed, so it stays behind the limits.
+        if audio is None and check_patient_text((text or "").strip()[:MAX_CHECKED_CHARS]):
+            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, None, country, voice=voice,
+                               extras=allowed and not full)
+        if not allowed:
+            raise HTTPException(429, TOO_MANY)
+        if full:
             raise HTTPException(429, "This conversation is very long. Please start a new one.")
         if dev in s.busy_devices:
             raise HTTPException(429, "Please wait for the current answer to finish.")
@@ -359,16 +431,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.busy_devices.discard(dev)
             raise HTTPException(503, "MediMitra is busy right now. Please try again in a moment.") from e
         try:
-            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, audio, country)
+            return await _turn(s, session_id, language, text, lat, lng, place, radius_km, audio, country, voice=voice)
         finally:
             s.busy_devices.discard(dev)
             s.turn_slots.release()
 
     async def _turn(s: Services, session_id: str, language: str, text: str | None, lat: float | None,
                     lng: float | None, place: str | None, radius_km: int, audio: UploadFile | None,
-                    country: str = "") -> dict[str, Any]:
+                    country: str = "", extras: bool = True, voice: str = "") -> dict[str, Any]:
+        """`extras=False` (only for an over-limit emergency): no saving, and no offer of hospital search or voice."""
         lang = language if language in LANGS else "auto"
         region = get_region(country)
+        if lat is None or lng is None or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            lat = lng = None  # also catches NaN: its comparisons are false
+        started = time.perf_counter()
+        stt_ms = llm_ms = tts_ms = None  # milliseconds per stage; None when a stage did not run
+
+        def since(t: float) -> int:
+            return round((time.perf_counter() - t) * 1000)
 
         # 1. Hear: speech-to-text (or typed text). Audio stays in memory and is discarded after transcription.
         heard_lang = None
@@ -380,17 +460,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             secs = wav_seconds(data)
             if secs is not None and secs > s.settings.max_audio_seconds:
                 raise HTTPException(413, "That recording is too long. Please keep each question under 30 seconds.")
+            t = time.perf_counter()
             tr = await s.voice.transcribe(data, audio.content_type or "audio/wav", lang)
+            stt_ms = since(t)
             del data
             user_text, heard_lang = tr.text, tr.language
         else:
-            user_text = (text or "").strip()[:2000]
+            typed = (text or "").strip()
+            user_text = typed[:2000]
             if not user_text:
                 raise HTTPException(400, "Please say or type something.")
             heard_lang = detect_language(user_text)
-        s.store.add(session_id, "user", user_text)
-        reply_lang = {"te-IN": "te-IN", "mix": "te-IN", "hi-IN": "hi-IN", "en-IN": "en-IN"}.get(
-            lang, heard_lang if heard_lang in ("te-IN", "hi-IN", "en-IN") else "en-IN")
+        # Safety first: deterministic red flags on the person's own words, before anything is saved or sent to the AI.
+        flag = check_patient_text(typed[:MAX_CHECKED_CHARS] if audio is None else user_text)
+
+        def save(role: str, said: str, kind: str = "chat") -> None:
+            if not extras:
+                return
+            try:
+                s.store.add(session_id, role, said, kind)
+            except Exception as e:
+                if not flag:
+                    raise
+                log.error("emergency turn not saved: %s", type(e).__name__)  # a full disk must not hide the reply
+
+        save("user", user_text)
+        reply_lang = reply_language(lang, heard_lang)
 
         doctors: dict[str, Any] | None = None
         emergency: dict[str, Any] | None = None
@@ -400,7 +495,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             c_lat, c_lng, where, cc = lat, lng, "your location", region.code
             p = (args.get("place") or place or "").strip()
             if p and (c_lat is None or args.get("place")):
-                g = await s.doctors.geocode(p, region.code)
+                try:
+                    g = await s.doctors.geocode(p, region.code)
+                except MAP_ERRORS as e:
+                    log.warning("geocode failed: %s", type(e).__name__)  # the type only: the message may hold the place
+                    return {"error": MAP_DOWN}
                 if g:
                     c_lat, c_lng, where, cc = g.lat, g.lng, g.label, g.country
                 else:
@@ -409,53 +508,84 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return {"error": "location unknown; ask the person for their town, city or postcode, or to set "
                                  "location"}
             specialty = str(args.get("specialty") or "general physician")
-            res = await s.doctors.search(specialty, c_lat, c_lng, int(args.get("radius_km") or radius_km),
-                                         country=cc)
+            try:
+                res = await s.doctors.search(specialty, c_lat, c_lng, int(args.get("radius_km") or radius_km),
+                                             country=cc)
+            except MAP_ERRORS as e:
+                log.warning("doctor search failed: %s", type(e).__name__)  # the answer is still given, without a list
+                return {"error": MAP_DOWN}
             doctors = {**res.to_dict(), "near": where}
             if "emergency" in specialty.lower() or "hospital" in specialty.lower():
                 doctors["note"] = (LISTINGS_NOTE + " " + (doctors.get("note") or "")).strip()
             return doctors
 
-        # 2. Safety first: deterministic red flags on the person's own words. Works without any AI service.
-        flag = check_patient_text(user_text)
+        # 2. Safety: the emergency reply works without any AI service and is sent at once. The page fetches the voice
+        # (/api/tts) and nearby hospitals (/api/doctors) afterwards, so neither can delay or hide the numbers.
         if flag:
             reply = flag.message(reply_lang, region)
             emergency = {"reasons": flag.reasons, "crisis": flag.crisis, "region": region.code,
-                         "numbers": region.crisis_buttons() if flag.crisis else region.emergency_buttons()}
-            if not flag.crisis and (lat is not None or place):
-                try:
-                    await find_doctors({"specialty": "hospital emergency", "radius_km": 20})
-                except Exception:  # never let a lookup failure hide the emergency message
-                    doctors = None
-            s.store.add(session_id, "assistant", reply, "emergency")
+                         "numbers": region.crisis_buttons() if flag.crisis else region.emergency_buttons(),
+                         "speak": extras and s.settings.voice_ready,
+                         "find_hospitals": bool(extras and not flag.crisis and (lat is not None or place))}
+            save("assistant", reply, "emergency")
         elif not s.settings.ai_ready:
             reply = NOT_READY.get(reply_lang, NOT_READY["en-IN"])
-            s.store.add(session_id, "assistant", reply, "notice")
+            save("assistant", reply, "notice")
         else:
             # 3. Think: Gemini with the doctor-finder tool.
-            history = [{"role": t["role"], "text": t["text"]} for t in s.store.history(session_id)
-                       if t["kind"] in ("chat", "greeting", "emergency")]
-            loc = (f"Person's location is known (lat {lat:.3f}, lng {lng:.3f}); search radius {radius_km} km."
+            rows = [t for t in s.store.history(session_id) if t["kind"] in ("chat", "greeting", "emergency")]
+            history = [{"role": t["role"], "text": t["text"]} for t in rows]
+            # No coordinates in the prompt: the search reads them from the request, so the model never needs them.
+            loc = (f"Person's location is known; search radius {radius_km} km."
                    if lat is not None and lng is not None else
                    f"Person said they are in {place}; search radius {radius_km} km." if place else
                    "Person's location is not known yet.")
             note = f"{LANG_NOTE[lang]} {loc} {region.prompt_note()}"
+            t = time.perf_counter()
             ans = await s.agent.reply(history, note, find_doctors)
+            llm_ms = since(t)
             reply = ans.text
-            s.store.add(session_id, "assistant", reply)
+            # Second layer: the model's own level, or an unconditional order in its answer, may ADD the card; and a card
+            # shown in the last few messages stays. Nothing here can remove or soften the phrase-list check above.
+            why = ""
+            if s.settings.safety_second_layer:
+                if ans.level == "emergency":
+                    why = "The assistant judged this urgent"
+                elif reply_demands_urgent_action(reply):
+                    why = "The answer advises urgent help"
+            prior = rows[:-1]
+            card_at = next((i for i in range(len(prior) - 1, max(len(prior) - RECENT_TURNS, 0) - 1, -1)
+                            if prior[i]["kind"] == "emergency"), None)
+            # A reminder after a crisis stays the gentle crisis card, with the helplines, not a plain emergency card.
+            then = check_patient_text(prior[card_at - 1]["text"]) if card_at else None
+            crisis = bool(then and then.crisis and not why)
+            if why or card_at is not None:
+                emergency = {"reasons": [why or "An emergency came up earlier in this conversation"], "crisis": crisis,
+                             "region": region.code,
+                             "numbers": region.crisis_buttons() if crisis else region.emergency_buttons(),
+                             "speak": False, "find_hospitals": bool(extras and why and (lat is not None or place)),
+                             "reminder": not why}
+            save("assistant", reply, "emergency" if why else "chat")
 
         # 4. Speak: text-to-speech in the language actually written.
         speak_lang = detect_language(reply, reply_lang)
-        audio_out, problem = await tts(s, reply, speak_lang)
+        if flag:
+            audio_out, problem = None, None if emergency["speak"] else "Voice is unavailable right now."
+        else:
+            t = time.perf_counter()
+            audio_out, problem = await tts(s, reply, speak_lang, voice)
+            tts_ms = since(t)
+        timings = {"stt_ms": stt_ms, "llm_ms": llm_ms, "tts_ms": tts_ms, "total_ms": since(started)}
+        log.info("turn timing %s", " ".join(f"{k}={v}" for k, v in timings.items()))  # numbers only, never content
         return {"transcript": user_text, "heard_language": heard_lang, "reply": reply,
                 "reply_language": speak_lang, "audio_b64": audio_out, "voice_problem": problem,
-                "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors}
+                "audio_mime": "audio/mpeg", "emergency": emergency, "doctors": doctors, "timings": timings}
 
     # ---------- doctors, summary, tts ----------
     class DoctorsIn(BaseModel):
         specialty: str = Field(default="general physician", max_length=80)
-        lat: float | None = None
-        lng: float | None = None
+        lat: float | None = Field(default=None, ge=-90, le=90)
+        lng: float | None = Field(default=None, ge=-180, le=180)
         place: str | None = Field(default=None, max_length=120)
         radius_km: int = 25
         country: str = Field(default="", max_length=4)
@@ -465,13 +595,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                       _: None = limit("doctors")) -> dict[str, Any]:
         lat, lng, where, cc = body.lat, body.lng, "your location", get_region(body.country).code
         if (lat is None or lng is None) and body.place:
-            g = await s.doctors.geocode(body.place, cc)
+            try:
+                g = await s.doctors.geocode(body.place, cc)
+            except MAP_ERRORS as e:
+                raise HTTPException(502, MAP_DOWN) from e
             if not g:
                 raise HTTPException(404, "We could not find that place. Try a nearby town, city or postcode.")
             lat, lng, where, cc = g.lat, g.lng, g.label, g.country
         if lat is None or lng is None:
             raise HTTPException(400, "Share your location or type a town, city or postcode.")
-        res = await s.doctors.search(body.specialty, lat, lng, body.radius_km, country=cc)
+        try:
+            res = await s.doctors.search(body.specialty, lat, lng, body.radius_km, country=cc)
+        except MAP_ERRORS as e:
+            raise HTTPException(502, MAP_DOWN) from e
         out = {**res.to_dict(), "near": where}
         if "emergency" in body.specialty.lower() or "hospital" in body.specialty.lower():
             out["note"] = (LISTINGS_NOTE + " " + (out.get("note") or "")).strip()
@@ -493,11 +629,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     class TtsIn(BaseModel):
         text: str = Field(min_length=1, max_length=600)
+        voice: str = ""
 
     @app.post("/api/tts")
     async def speak(body: TtsIn, s: Services = Depends(svc), _dev: str = Depends(consented),
                     _: None = limit("tts")) -> Response:
-        return Response(await s.voice.speak(body.text), media_type="audio/mpeg")
+        return Response(await s.voice.speak(body.text, **pick_voice(body.voice)), media_type="audio/mpeg")
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -512,4 +649,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+def __getattr__(name: str) -> FastAPI:
+    """Build `app.main:app` on first use, so merely importing this module (tests, tools) opens no database."""
+    if name != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()["app"] = create_app()
+    return globals()["app"]

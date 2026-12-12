@@ -21,10 +21,13 @@ class Settings(BaseSettings):
     sarvam_stt_model: str = "saaras:v4"
     sarvam_tts_model: str = "bulbul:v4-flash"
     # Voice per reply language (v4-flash persona ids). Kavitha was chosen by the team.
-    sarvam_speaker_te: str = "kavitha_te_conversation"
+    sarvam_speaker_te: str = "pooja_te_conversation"  # the "female" Telugu voice (default)
+    sarvam_speaker_te_male: str = "tarun_te_narration"  # "male"; Sarvam has no Telugu conversation style for it
     sarvam_speaker_en: str = "simran_en_customer"
     sarvam_speaker_hi: str = ""
     tts_pace: float = 1.0
+    # Total time allowed for speech-to-text, including one retry if the connection could not be made.
+    stt_timeout_s: float = 12.0
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
@@ -34,6 +37,10 @@ class Settings(BaseSettings):
     # Per-request timeout for one Gemini call, and the deadline for a whole answer (all models and tool rounds).
     gemini_timeout_s: float = 20.0
     gemini_turn_deadline_s: float = 45.0
+
+    # Second safety layer: the model's own urgency level and a check of its answer may ADD an emergency card, never
+    # remove one. Turn off if it raises too many false alarms; the phrase list on the person's words stays on.
+    safety_second_layer: bool = True
 
     google_maps_api_key: str = ""
     nominatim_user_agent: str = "MediMitraVoice/0.1 (hackathon prototype)"
