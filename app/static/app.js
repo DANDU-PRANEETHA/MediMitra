@@ -468,7 +468,7 @@ async function speakEmergency(text, turn) {
     ok = await playBytes(bytes, "audio/mpeg", "emergency");
   } catch { /* the written message is already on screen */ }
   if (turn !== S.epoch) return;
-  if (!ok) toast("Voice is unavailable right now, so the answer is shown as text.");
+  // No toast here: the emergency card and its call button are on screen and nothing should sit over them.
   setState("emergency");
 }
 
@@ -494,7 +494,7 @@ async function addHospitals(card) {
 
 async function speakReply(r, st = "speaking") {
   if (!r.audio_b64) {
-    if (r.voice_problem) toast("Voice is unavailable right now, so the answer is shown as text.");
+    if (r.voice_problem && !r.emergency) toast("Voice is unavailable right now, so the answer is shown as text.");  // never over the emergency card
     if (st === "emergency") setState("emergency");
     return;
   }
