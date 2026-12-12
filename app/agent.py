@@ -169,7 +169,8 @@ class HealthAgent:
                 return await client.aio.models.generate_content(model=model, contents=contents, config=config)
             except Exception as e:  # SDK raises several error types; map below
                 last = e
-                log.warning("gemini %s failed: %s", model, str(e)[:300])
+                # The error text can echo the request, so it is not logged: its type and any HTTP status only.
+                log.warning("gemini %s failed: %s status=%s", model, type(e).__name__, getattr(e, "code", None))
                 msg = str(e).lower()
                 if isinstance(e, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
                     continue  # client-side timeout (message is often empty): the backup model may still answer

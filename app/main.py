@@ -52,6 +52,7 @@ NOT_READY = {
 TOO_MANY = "Too many requests. Please wait a few minutes and try again."
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SMALL_BODY = 64 * 1024
+MAX_CHECKED_CHARS = 10_000  # typed text the emergency check reads; the AI and the saved copy keep the first 2,000
 
 
 def anon(value: str) -> str:
@@ -234,8 +235,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"regions": all_regions()}
 
     class LocateIn(BaseModel):
-        lat: float | None = None
-        lng: float | None = None
+        lat: float | None = Field(default=None, ge=-90, le=90)
+        lng: float | None = Field(default=None, ge=-180, le=180)
         query: str | None = Field(default=None, max_length=120)
         country: str = Field(default="", max_length=4)
 
@@ -414,7 +415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         full = s.store.count(session_id) >= s.settings.max_turns_per_session
         # A typed emergency skips the caps and the queue. Over a limit it is still answered, but nothing is saved and no
         # paid service is called. Speech cannot be checked before it is transcribed, so it stays behind the limits.
-        if audio is None and check_patient_text((text or "").strip()[:2000]):
+        if audio is None and check_patient_text((text or "").strip()[:MAX_CHECKED_CHARS]):
             return await _turn(s, session_id, language, text, lat, lng, place, radius_km, None, country, voice=voice,
                                extras=allowed and not full)
         if not allowed:
@@ -441,6 +442,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """`extras=False` (only for an over-limit emergency): no saving, and no offer of hospital search or voice."""
         lang = language if language in LANGS else "auto"
         region = get_region(country)
+        if lat is None or lng is None or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            lat = lng = None  # also catches NaN: its comparisons are false
         started = time.perf_counter()
         stt_ms = llm_ms = tts_ms = None  # milliseconds per stage; None when a stage did not run
 
@@ -463,12 +466,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             del data
             user_text, heard_lang = tr.text, tr.language
         else:
-            user_text = (text or "").strip()[:2000]
+            typed = (text or "").strip()
+            user_text = typed[:2000]
             if not user_text:
                 raise HTTPException(400, "Please say or type something.")
             heard_lang = detect_language(user_text)
         # Safety first: deterministic red flags on the person's own words, before anything is saved or sent to the AI.
-        flag = check_patient_text(user_text)
+        flag = check_patient_text(typed[:MAX_CHECKED_CHARS] if audio is None else user_text)
 
         def save(role: str, said: str, kind: str = "chat") -> None:
             if not extras:
@@ -580,8 +584,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- doctors, summary, tts ----------
     class DoctorsIn(BaseModel):
         specialty: str = Field(default="general physician", max_length=80)
-        lat: float | None = None
-        lng: float | None = None
+        lat: float | None = Field(default=None, ge=-90, le=90)
+        lng: float | None = Field(default=None, ge=-180, le=180)
         place: str | None = Field(default=None, max_length=120)
         radius_km: int = 25
         country: str = Field(default="", max_length=4)

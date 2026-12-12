@@ -101,10 +101,18 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 // Set a line of text and, when it has changed, let it fade in (class "fresh", restarted each time).
+// The language of a piece of text, from its script, so a screen reader speaks Telugu with a Telugu voice.
+function textLang(text) {
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te";
+  if (/[\u0900-\u097F]/.test(text)) return "hi";
+  return "en";
+}
+
 function swapText(id, text) {
   const e = $(id);
   if (e.textContent === text) return;
   e.textContent = text;
+  e.setAttribute("lang", textLang(text));
   e.classList.remove("fresh");
   if (text) { void e.offsetWidth; e.classList.add("fresh"); }
 }
@@ -936,6 +944,11 @@ async function openSummary() {
 }
 
 // ---------- wiring ----------
+// Leaving the page while the microphone is open stops it: nothing should keep listening in the background.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && S.state === "listening") stopConversation();
+});
+
 document.addEventListener("DOMContentLoaded", async () => {
   $("lang").value = S.lang;
   $("voice").value = S.voice;
