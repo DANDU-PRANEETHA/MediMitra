@@ -424,6 +424,17 @@ def _is_definition_question(low: str) -> bool:
     return bool(_DEFINITION.match(low.strip())) and not _PERSON & set(_WORD.findall(low))
 
 
+# "Should I worry if I get trouble breathing?": a pure what-if, with nothing said about now. It needs "if" / "what if" /
+# "in case" before the phrase in the same clause and no word about the present ("am having", "is", "now"), so
+# "if my father is having chest pain" still escalates. Never applies to self-harm. English only for now.
+_WHAT_IF = re.compile(r"\b(?:if|in case|suppose|supposing)\b")
+_PRESENT = {"now", "currently", "already", "am", "is", "are", "was", "has", "having", "since", "today", "tonight"}
+
+
+def _hypothetical(before: str) -> bool:
+    return bool(_WHAT_IF.search(before)) and not _PRESENT & set(_WORD.findall(before))
+
+
 def check_patient_text(text: str) -> RedFlag | None:
     low = _normalize(text)
     reasons: list[str] = []
@@ -431,7 +442,7 @@ def check_patient_text(text: str) -> RedFlag | None:
         for m in (m for rx in matchers for m in rx.finditer(low)):
             before = _CLAUSE_END.split(low[:m.start()])[-1]
             after = _CLAUSE_END.split(low[m.end():])[0]
-            if not _negated(before, after):
+            if not _negated(before, after) and not (reason != "Self-harm or crisis" and _hypothetical(before)):
                 reasons.append(reason)
                 break
     if reasons and _is_definition_question(low):
